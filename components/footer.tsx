@@ -50,11 +50,11 @@ export default function Footer() {
     {
       title: "Company",
       links: [
-        { text: "Career", url: "https://keploy.io/about" },
+        { text: "Career", url: "https://keploy.io/about#career" },
         { text: "Privacy", url: "https://keploy.io/legal/privacy-policy" },
         {
           text: "Cookie Policy",
-          url: "https://keploy.io/docs/privacy-policy/",
+          url: "https://keploy.io/legal/cookie-policy",
         },
       ],
     },
