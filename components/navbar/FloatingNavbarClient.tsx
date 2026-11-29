@@ -442,9 +442,9 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
                   <div className="col-span-2 grid grid-cols-4 gap-3">
                     {[
                       { href: "https://keploy.io/about", title: "About" },
-                      { href: "https://keploy.io/security", title: "Security" },
-                      { href: "https://keploy.io/privacy-policy", title: "Privacy Policy" },
-                      { href: "https://keploy.io/about#careers", title: "Careers" },
+                      { href: "https://keploy.io/legal/security", title: "Security" },
+                      { href: "https://keploy.io/legal/privacy-policy", title: "Privacy Policy" },
+                      { href: "https://keploy.io/about#career", title: "Careers" },
                     ].map((link, idx) => (
                       <div key={idx} className="rounded-xl p-[1.25px] hover:p-[2px] bg-gradient-to-r from-[#FF7A0C] to-[#FFA74F]/[0.36] transition-all">
                         <Link href={link.href} target="_blank" rel="noopener noreferrer" className="group block rounded-[calc(0.75rem-3px)] bg-white p-3 shadow-[0_4px_10px_rgba(0,0,0,0.10)] hover:shadow-[0_10px_22px_rgba(0,0,0,0.18)] transition-all">
@@ -669,9 +669,9 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
                         <div className="grid grid-cols-4 gap-2 pt-1 pb-2">
                           {[
                             { href: "https://keploy.io/about", label: "About" },
-                            { href: "https://keploy.io/security", label: "Security" },
-                            { href: "https://keploy.io/privacy-policy", label: "Privacy" },
-                            { href: "https://keploy.io/about#careers", label: "Careers" },
+                            { href: "https://keploy.io/legal/security", label: "Security" },
+                            { href: "https://keploy.io/legal/privacy-policy", label: "Privacy" },
+                            { href: "https://keploy.io/about#career", label: "Careers" },
                           ].map((l, i) => (
                             <Link
                               key={i}
