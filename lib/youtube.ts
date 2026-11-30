@@ -22,17 +22,22 @@ interface EmbedMatch {
   title?: string;
   /** Caption HTML the writer added to the embed block. */
   caption?: string;
-  /** Start time in seconds set on the embed or the pasted URL. */
-  start?: number;
+  /** Player parameters from the embed (start, end, list, loop…), serialised for the iframe src. */
+  params?: string;
 }
 
 const NOT_VIDEO_IDS = new Set(["videoseries", "live_stream"]);
 const ID_IN_URL =
   /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|shorts\/|live\/|watch\?(?:[^"'\s<>]*?&(?:amp;)?)?v=)|youtu\.be\/)([\w-]{11})(?![\w-])/i;
 const YOUTUBE_URL = /(?:https?:)?\/\/(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\/[^\s"'<>]*/i;
-// A <figure> (WordPress embed block, or any figure that may hold an iframe), or a bare iframe.
-const EMBED_REGEX = /<figure\b[^>]*>[\s\S]*?<\/figure>|<iframe\b[^>]*>\s*<\/iframe>/gi;
-const IFRAME_REGEX = /<iframe\b[^>]*>\s*<\/iframe>/gi;
+// A <div>/<p> holding nothing but an iframe (Custom HTML responsive wrapper, classic editor
+// paragraph), or a bare iframe. Wrappers are replaced whole so no height-0 box or <p><figure> is left.
+const IFRAME_SOURCE = `<(div|p)\\b[^>]*>\\s*<iframe\\b[^>]*>\\s*<\\/iframe>\\s*<\\/\\1>|<iframe\\b[^>]*>\\s*<\\/iframe>`;
+const IFRAME_REGEX = new RegExp(IFRAME_SOURCE, "gi");
+// A <figure> (WordPress embed block, or any figure that may hold an iframe), or the above.
+const EMBED_REGEX = new RegExp(`<figure\\b[^>]*>[\\s\\S]*?<\\/figure>|${IFRAME_SOURCE}`, "gi");
+// Embed parameters that shouldn't carry over: we set autoplay ourselves, the rest is tracking.
+const DROPPED_PARAMS = new Set(["autoplay", "feature", "si", "enablejsapi", "origin", "widget_referrer", "v", "t", "start"]);
 
 const attr = (tag: string, name: string) =>
   tag.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"))?.slice(2).find((v) => v !== undefined);
@@ -53,12 +58,30 @@ export const escapeHtml = (s: string) =>
 /** `start=90`, `t=90`, `t=90s` or `t=1h2m3s` from a YouTube URL. */
 function parseStart(url: string): number | undefined {
   const q = decode(url);
-  const start = q.match(/[?&]start=(\d+)/)?.[1];
+  const start = q.match(/[?&#]start=(\d+)/)?.[1];
   if (start) return Number(start) || undefined;
-  const t = q.match(/[?&]t=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?(?=&|#|$)/);
+  const t = q.match(/[?&#]t=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?(?=&|#|$)/);
   if (!t) return undefined;
   const seconds = Number(t[1] || 0) * 3600 + Number(t[2] || 0) * 60 + Number(t[3] || 0);
   return seconds || undefined;
+}
+
+/**
+ * Parameters to pass to the player. An embed URL keeps all of its own (end, list,
+ * loop, mute, cc_load_policy…); a watch/share URL only carries its playlist. The
+ * start time is normalised to `start`.
+ */
+function playerParams(url: string): string | undefined {
+  const decoded = decode(url);
+  const isEmbed = /\/embed\//i.test(decoded);
+  const params = new URLSearchParams();
+  new URLSearchParams(decoded.split("?")[1]?.split("#")[0] || "").forEach((v, k) => {
+    if (DROPPED_PARAMS.has(k)) return;
+    if (isEmbed || k === "list" || k === "index") params.set(k, v);
+  });
+  const start = parseStart(decoded);
+  if (start) params.set("start", String(start));
+  return params.toString() || undefined;
 }
 
 function sizeOrientation(iframe: string): PostVideo["orientation"] | undefined {
@@ -84,13 +107,14 @@ function parseEmbed(markup: string): EmbedMatch | null {
       orientation: aspect ? (Number(aspect[2]) > Number(aspect[1]) ? "portrait" : "landscape") : iframe ? sizeOrientation(iframe) : undefined,
       title: iframe ? attr(iframe, "title") : undefined,
       caption: caption || undefined,
-      start: parseStart(url),
+      params: playerParams(url),
     };
   }
-  const src = attr(markup, "src") || "";
+  const iframe = markup.match(/<iframe\b[^>]*>/i)?.[0] || "";
+  const src = attr(iframe, "src") || "";
   const id = /^(?:https?:)?\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i.test(src) ? src.match(ID_IN_URL)?.[1] : undefined;
   if (!id || NOT_VIDEO_IDS.has(id)) return null;
-  return { youtubeId: id, orientation: sizeOrientation(markup), title: attr(markup, "title"), start: parseStart(src) };
+  return { youtubeId: id, orientation: sizeOrientation(iframe), title: attr(iframe, "title"), params: playerParams(src) };
 }
 
 /** Runs `onEmbed` for every YouTube embed and swaps the markup for its return value. */
@@ -127,15 +151,19 @@ export function fallbackVideo(embed: EmbedMatch): PostVideo {
 }
 
 /** Click-to-load player: a poster and a real watch link; post-body swaps in the iframe on click. */
-export function renderVideoFacade(video: PostVideo, options: { caption?: string; start?: number } = {}): string {
+export function renderVideoFacade(video: PostVideo, options: { caption?: string; params?: string } = {}): string {
   const label = escapeHtml(video.title || "YouTube video");
   const portrait = video.orientation === "portrait";
-  const start = options.start ? Math.floor(options.start) : 0;
+  const params = new URLSearchParams(options.params || "");
+  const watch = new URLSearchParams({ v: video.youtubeId });
+  if (params.get("list")) watch.set("list", params.get("list")!);
+  if (params.get("start")) watch.set("t", `${params.get("start")}s`);
   return (
     `<figure class="blog-video${portrait ? " blog-video--portrait" : ""}" data-testid="blog-video">` +
     `<div class="blog-video__frame">` +
-    `<a class="blog-video__play" href="https://www.youtube.com/watch?v=${video.youtubeId}${start ? `&amp;t=${start}s` : ""}" ` +
-    `data-video-id="${video.youtubeId}"${start ? ` data-video-start="${start}"` : ""} data-video-title="${label}" aria-label="Play video: ${label}">` +
+    `<a class="blog-video__play" href="${escapeHtml(`https://www.youtube.com/watch?${watch}`)}" ` +
+    `data-video-id="${video.youtubeId}"${options.params ? ` data-video-params="${escapeHtml(options.params)}"` : ""} ` +
+    `data-video-title="${label}" aria-label="Play video: ${label}">` +
     `<img src="${escapeHtml(video.thumbnailUrl)}" alt="" width="${portrait ? 720 : 1280}" height="${portrait ? 1280 : 720}" loading="lazy" decoding="async">` +
     `<span class="blog-video__icon" aria-hidden="true"></span>` +
     `</a></div>` +
@@ -151,13 +179,15 @@ export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string 
     const video = byId.get(embed.youtubeId) || fallbackVideo(embed);
     // The WordPress block's aspect is what the writer chose; the API's is the fallback.
     const orientation = embed.orientation || video.orientation;
-    return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, start: embed.start });
+    return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, params: embed.params });
   });
 }
 
 const CACHE_TTL_MS = REVALIDATE_CONTENT * 1000;
+const API_PAUSE_MS = 10 * 60 * 1000;
 const cache = new Map<string, { video: PostVideo; fetchedAt: number }>();
 let warnedNoKey = false;
+let apiPausedUntil = 0;
 
 const firstParagraph = (text: string) => {
   const p = text.split(/\n\s*\n/)[0].trim();
@@ -182,7 +212,7 @@ export async function getPostVideos(html: string | undefined | null): Promise<Po
     return hit && now - hit.fetchedAt < CACHE_TTL_MS ? hit.video : undefined;
   };
   const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
-  if (key && missing.length) {
+  if (key && missing.length && now >= apiPausedUntil) {
     for (let i = 0; i < missing.length; i += 50) {
       try {
         const url =
@@ -193,14 +223,18 @@ export async function getPostVideos(html: string | undefined | null): Promise<Po
         const data = await res.json();
         for (const item of data.items || []) cache.set(item.id, { video: fromApi(item), fetchedAt: now });
       } catch (error) {
-        console.warn("[youtube] metadata lookup failed, rendering players without VideoObject:", String(error));
+        // Back off so an outage or exhausted quota costs one request and one warning, not one per post.
+        apiPausedUntil = Date.now() + API_PAUSE_MS;
+        console.warn("[youtube] metadata lookup failed; pausing lookups for 10 minutes:", String(error));
+        break;
       }
     }
   } else if (!key && !warnedNoKey) {
     warnedNoKey = true;
     console.warn("[youtube] YOUTUBE_API_KEY is not set; rendering players without VideoObject.");
   }
-  return embeds.map((e) => fresh(e.youtubeId) || fallbackVideo(e));
+  // A stale entry beats no entry: if the refresh failed, keep the last good metadata.
+  return embeds.map((e) => cache.get(e.youtubeId)?.video || fallbackVideo(e));
 }
 
 function fromApi(item: any): PostVideo {
