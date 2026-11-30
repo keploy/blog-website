@@ -505,6 +505,23 @@ test("posts rendered in parallel share one lookup per video", async () => {
   }
 });
 
+test("a noscript copy inside the same paragraph stays untouched and isn't a second player", () => {
+  const html =
+    `<p><iframe data-src="https://www.youtube.com/embed/W6kh-TCUQH0" src="about:blank"></iframe>` +
+    `<noscript><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></noscript></p>`;
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.equal((out.match(/data-testid="blog-video"/g) || []).length, 1);
+  assert.match(out, /<\/figure><p><noscript><iframe src="https:\/\/www\.youtube\.com\/embed\/W6kh-TCUQH0"><\/iframe><\/noscript><\/p>$/);
+});
+
+test("iframes inside code samples are left as code and aren't counted as videos", () => {
+  const html =
+    `<pre><code><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></code></pre>` +
+    `<p>Inline: <code><iframe src="https://www.youtube.com/embed/nUbQKVZ8Cuc"></iframe></code></p>`;
+  assert.equal(replaceYouTubeEmbeds(html, []), html);
+  assert.deepEqual(findYouTubeEmbeds(html), []);
+});
+
 test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
   const first = getVideoObjectSchema(apiVideo(), URL_, 0);
   assert.equal(first["@id"], `${URL_}#video`);
