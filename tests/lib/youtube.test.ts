@@ -78,7 +78,30 @@ test("without API data the player still renders from the embed markup", () => {
   const out = replaceYouTubeEmbeds(block("W6kh-TCUQH0"), []);
   assert.match(out, /hqdefault\.jpg/);
   assert.match(out, /aria-label="Play video: Video &amp; title"/);
-  assert.match(out, /<figcaption>Video &amp; title<\/figcaption>/);
+  assert.ok(!out.includes("<figcaption"), "no caption unless the writer wrote one");
+});
+
+test("start times on the embed or pasted URL carry into the watch link and the player", () => {
+  const raw = `<iframe width="640" height="360" src="https://www.youtube.com/embed/W6kh-TCUQH0?start=90"></iframe>`;
+  assert.match(replaceYouTubeEmbeds(raw, []), /href="https:\/\/www\.youtube\.com\/watch\?v=W6kh-TCUQH0&amp;t=90s" data-video-id="W6kh-TCUQH0" data-video-start="90"/);
+  const unresolved = `<figure class="wp-block-embed is-provider-youtube"><div class="wp-block-embed__wrapper">https://youtu.be/W6kh-TCUQH0?t=1m5s</div></figure>`;
+  assert.match(replaceYouTubeEmbeds(unresolved, []), /data-video-start="65"/);
+  assert.ok(!replaceYouTubeEmbeds(block("W6kh-TCUQH0"), []).includes("data-video-start"));
+});
+
+test("the WordPress aspect class wins over the API's orientation", () => {
+  const out = replaceYouTubeEmbeds(block("nUbQKVZ8Cuc", "9-16"), [apiVideo({ orientation: "landscape" })]);
+  assert.match(out, /class="blog-video blog-video--portrait"/);
+  const raw = `<iframe src="https://www.youtube.com/embed/nUbQKVZ8Cuc"></iframe>`;
+  assert.match(replaceYouTubeEmbeds(raw, [apiVideo({ orientation: "portrait" })]), /blog-video--portrait/);
+});
+
+test("a YouTube iframe inside a non-embed figure is converted too", () => {
+  const html = `<figure class="video"><iframe width="640" height="360" src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe><figcaption>c</figcaption></figure>`;
+  assert.deepEqual(findYouTubeEmbeds(html).map((e) => e.youtubeId), ["W6kh-TCUQH0"]);
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.ok(!/<iframe/.test(out));
+  assert.match(out, /^<figure class="video"><figure class="blog-video"/);
 });
 
 test("titles are HTML-escaped in the player markup", () => {
@@ -148,6 +171,40 @@ test("getPostVideos maps a YouTube Data API response", async () => {
     if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
     else process.env.YOUTUBE_API_KEY = saved.key;
   }
+});
+
+test("API lookups are batched 50 ids at a time, skip zero durations and trim long descriptions", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  const ids = Array.from({ length: 51 }, (_, i) => `b${String(i).padStart(2, "0")}_batch00`.slice(0, 11));
+  const calls: string[][] = [];
+  globalThis.fetch = (async (url: string) => {
+    const requested = new URL(url).searchParams.get("id")!.split(",");
+    calls.push(requested);
+    return new Response(JSON.stringify({ items: requested.map((id) => ({
+      id,
+      snippet: { title: id, description: "x".repeat(600), publishedAt: "2026-01-01T00:00:00Z", thumbnails: {} },
+      contentDetails: { duration: "P0D" },
+    })) }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const videos = await getPostVideos(ids.map((id) => block(id)).join(""));
+    assert.deepEqual(calls.map((c) => c.length), [50, 1]);
+    assert.equal(videos.length, 51);
+    assert.equal(videos[0].duration, undefined);
+    assert.equal(videos[0].description!.length, 498);
+    assert.ok(videos[0].description!.endsWith("…"));
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
+});
+
+test("only Keploy's own channel is credited as creator", () => {
+  assert.equal((getVideoObjectSchema(apiVideo({ channelId: "UC6OTg7F4o0WkmNtSoob34lg" }), URL_).creator as any)["@id"], "https://keploy.io/#organization");
+  assert.ok(!("creator" in getVideoObjectSchema(apiVideo({ channelId: "UCsomeoneElse000000000a" }), URL_)));
+  assert.ok(!("creator" in getVideoObjectSchema(apiVideo(), URL_)));
 });
 
 test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
