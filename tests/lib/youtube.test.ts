@@ -341,6 +341,46 @@ test("a deleted video loses its metadata and a malformed item doesn't pause look
   }
 });
 
+test("a YouTube iframe after a non-YouTube one in the same paragraph is still converted", () => {
+  const html = `<p>Demo <iframe src="https://player.vimeo.com/video/1"></iframe> and <iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></p>`;
+  assert.deepEqual(findYouTubeEmbeds(html).map((e) => e.youtubeId), ["W6kh-TCUQH0"]);
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.match(out, /^<p>Demo <iframe src="https:\/\/player\.vimeo\.com\/video\/1"><\/iframe><\/p><p> and <\/p><figure class="blog-video"/);
+  const vimeoOnly = `<p>Demo <iframe src="https://player.vimeo.com/video/1"></iframe> end</p>`;
+  assert.equal(replaceYouTubeEmbeds(vimeoOnly, []), vimeoOnly);
+});
+
+test("an iframe with fallback content is matched", () => {
+  const html = `<iframe src="https://www.youtube.com/embed/W6kh-TCUQH0">Your browser does not support iframes.</iframe><p>after</p>`;
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.match(out, /^<figure class="blog-video"[\s\S]*<\/figure><p>after<\/p>$/);
+});
+
+test("a deleted video is not requested again until its entry expires", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch, now: Date.now };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  const base = saved.now() + 9 * 86400 * 1000;
+  Date.now = () => base;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response(JSON.stringify({ items: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await getPostVideos(block("Dead-video1"));
+    await getPostVideos(block("Dead-video1"));
+    assert.equal(calls, 1, "second render uses the cached 'not found'");
+    Date.now = () => base + 2 * 86400 * 1000;
+    await getPostVideos(block("Dead-video1"));
+    assert.equal(calls, 2, "asked again once the entry expired");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    Date.now = saved.now;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
+});
+
 test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
   const first = getVideoObjectSchema(apiVideo(), URL_, 0);
   assert.equal(first["@id"], `${URL_}#video`);
