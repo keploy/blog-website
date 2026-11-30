@@ -30,9 +30,13 @@ const NOT_VIDEO_IDS = new Set(["videoseries", "live_stream"]);
 const ID_IN_URL =
   /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|shorts\/|live\/|watch\?(?:[^"'\s<>]*?&(?:amp;)?)?v=)|youtu\.be\/)([\w-]{11})(?![\w-])/i;
 const YOUTUBE_URL = /(?:https?:)?\/\/(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\/[^\s"'<>]*/i;
-// A <div>/<p> holding nothing but an iframe (Custom HTML responsive wrapper, classic editor
-// paragraph), or a bare iframe. Wrappers are replaced whole so no height-0 box or <p><figure> is left.
-const IFRAME_SOURCE = `<(div|p)\\b[^>]*>\\s*<iframe\\b[^>]*>\\s*<\\/iframe>\\s*<\\/\\1>|<iframe\\b[^>]*>\\s*<\\/iframe>`;
+// A <div> holding nothing but an iframe (Custom HTML responsive wrapper, replaced whole so no
+// height-0 box is left), a <p> containing an iframe (split around the player so no <p><figure>
+// is left), or a bare iframe.
+const IFRAME_SOURCE =
+  `<div\\b[^>]*>\\s*<iframe\\b[^>]*>\\s*<\\/iframe>\\s*<\\/div>` +
+  `|<p\\b[^>]*>(?:(?!<\\/?p\\b)[\\s\\S])*?<iframe\\b[^>]*>\\s*<\\/iframe>(?:(?!<\\/?p\\b)[\\s\\S])*?<\\/p>` +
+  `|<iframe\\b[^>]*>\\s*<\\/iframe>`;
 const IFRAME_REGEX = new RegExp(IFRAME_SOURCE, "gi");
 // A <figure> (WordPress embed block, or any figure that may hold an iframe), or the above.
 const EMBED_REGEX = new RegExp(`<figure\\b[^>]*>[\\s\\S]*?<\\/figure>|${IFRAME_SOURCE}`, "gi");
@@ -42,10 +46,12 @@ const DROPPED_PARAMS = new Set(["autoplay", "feature", "si", "enablejsapi", "ori
 const attr = (tag: string, name: string) =>
   tag.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"))?.slice(2).find((v) => v !== undefined);
 
+const codePoint = (n: number, entity: string) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : entity);
+
 const decode = (s: string) =>
   s
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (m, n) => codePoint(Number(n), m))
+    .replace(/&#x([\da-f]+);/gi, (m, n) => codePoint(parseInt(n, 16), m))
     .replace(/&quot;/g, '"')
     .replace(/&#039;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
@@ -117,18 +123,35 @@ function parseEmbed(markup: string): EmbedMatch | null {
   return { youtubeId: id, orientation: sizeOrientation(iframe), title: attr(iframe, "title"), params: playerParams(src) };
 }
 
+type OnEmbed = (embed: EmbedMatch) => string;
+
 /** Runs `onEmbed` for every YouTube embed and swaps the markup for its return value. */
-function transformEmbeds(html: string, onEmbed: (embed: EmbedMatch) => string): string {
+function transformEmbeds(html: string, onEmbed: OnEmbed): string {
   return html.replace(EMBED_REGEX, (markup) => {
-    const embed = parseEmbed(markup);
-    if (embed) return onEmbed(embed);
-    if (!/^<figure/i.test(markup)) return markup;
-    // Not an embed block, but a Custom HTML figure can still hold a bare YouTube iframe.
-    return markup.replace(IFRAME_REGEX, (iframe) => {
-      const inner = parseEmbed(iframe);
-      return inner ? onEmbed(inner) : iframe;
-    });
+    if (/^<figure/i.test(markup)) {
+      const embed = parseEmbed(markup);
+      if (embed) return onEmbed(embed);
+      // Not an embed block, but a Custom HTML figure can still hold a YouTube iframe.
+      return markup.replace(IFRAME_REGEX, (inner) => replaceIframeMarkup(inner, onEmbed));
+    }
+    return replaceIframeMarkup(markup, onEmbed);
   });
+}
+
+function replaceIframeMarkup(markup: string, onEmbed: OnEmbed): string {
+  if (/^<p\b/i.test(markup)) {
+    // <p>text <iframe> text</p> → <p>text</p> player <p>text</p>
+    const [, open, before, iframe, after] = markup.match(/^(<p\b[^>]*>)([\s\S]*?)(<iframe\b[^>]*>\s*<\/iframe>)([\s\S]*)<\/p>$/i)!;
+    const embed = parseEmbed(iframe);
+    if (!embed) return markup;
+    return (
+      (before.trim() ? `${open}${before}</p>` : "") +
+      onEmbed(embed) +
+      (after.trim() ? transformEmbeds(`${open}${after}</p>`, onEmbed) : "")
+    );
+  }
+  const embed = parseEmbed(markup);
+  return embed ? onEmbed(embed) : markup;
 }
 
 /** YouTube embeds in post HTML, in order, first occurrence of each id. */
@@ -157,6 +180,7 @@ export function renderVideoFacade(video: PostVideo, options: { caption?: string;
   const params = new URLSearchParams(options.params || "");
   const watch = new URLSearchParams({ v: video.youtubeId });
   if (params.get("list")) watch.set("list", params.get("list")!);
+  if (params.get("list") && params.get("index")) watch.set("index", params.get("index")!);
   if (params.get("start")) watch.set("t", `${params.get("start")}s`);
   return (
     `<figure class="blog-video${portrait ? " blog-video--portrait" : ""}" data-testid="blog-video">` +
@@ -185,7 +209,14 @@ export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string 
 
 const CACHE_TTL_MS = REVALIDATE_CONTENT * 1000;
 const API_PAUSE_MS = 10 * 60 * 1000;
+const CACHE_MAX = 1000;
+// Expired entries stay as the fallback for a failed refresh, so the map is capped instead.
 const cache = new Map<string, { video: PostVideo; fetchedAt: number }>();
+const remember = (id: string, video: PostVideo, fetchedAt: number) => {
+  cache.delete(id);
+  cache.set(id, { video, fetchedAt });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+};
 let warnedNoKey = false;
 let apiPausedUntil = 0;
 
@@ -202,9 +233,11 @@ const firstParagraph = (text: string) => {
  * YOUTUBE_API_KEY, or if the call fails, videos keep only what the embed markup
  * gives (no uploadDate), so the player renders but no VideoObject is emitted.
  */
-export async function getPostVideos(html: string | undefined | null): Promise<PostVideo[]> {
+export async function getPostVideos(
+  html: string | undefined | null
+): Promise<{ videos: PostVideo[]; retrySoon: boolean }> {
   const embeds = html ? findYouTubeEmbeds(html) : [];
-  if (!embeds.length) return [];
+  if (!embeds.length) return { videos: [], retrySoon: false };
   const key = process.env.YOUTUBE_API_KEY;
   const now = Date.now();
   const fresh = (id: string) => {
@@ -212,17 +245,30 @@ export async function getPostVideos(html: string | undefined | null): Promise<Po
     return hit && now - hit.fetchedAt < CACHE_TTL_MS ? hit.video : undefined;
   };
   const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
+  let lookupFailed = Boolean(key && missing.length && now < apiPausedUntil);
   if (key && missing.length && now >= apiPausedUntil) {
     for (let i = 0; i < missing.length; i += 50) {
+      const batch = missing.slice(i, i + 50);
       try {
         const url =
           `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,player&maxWidth=1280` +
-          `&id=${missing.slice(i, i + 50).join(",")}&key=${encodeURIComponent(key)}`;
+          `&id=${batch.join(",")}&key=${encodeURIComponent(key)}`;
         const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        for (const item of data.items || []) cache.set(item.id, { video: fromApi(item), fetchedAt: now });
+        const listed = new Set<string>();
+        for (const item of data.items || []) {
+          listed.add(item?.id);
+          try {
+            remember(item.id, fromApi(item), now);
+          } catch {
+            // A malformed item keeps its previous entry; it shouldn't block the rest.
+          }
+        }
+        // Not returned by a successful call: deleted or private, so stop describing it.
+        for (const id of batch) if (!listed.has(id)) cache.delete(id);
       } catch (error) {
+        lookupFailed = true;
         // Back off so an outage or exhausted quota costs one request and one warning, not one per post.
         apiPausedUntil = Date.now() + API_PAUSE_MS;
         console.warn("[youtube] metadata lookup failed; pausing lookups for 10 minutes:", String(error));
@@ -234,7 +280,8 @@ export async function getPostVideos(html: string | undefined | null): Promise<Po
     console.warn("[youtube] YOUTUBE_API_KEY is not set; rendering players without VideoObject.");
   }
   // A stale entry beats no entry: if the refresh failed, keep the last good metadata.
-  return embeds.map((e) => cache.get(e.youtubeId)?.video || fallbackVideo(e));
+  const videos = embeds.map((e) => cache.get(e.youtubeId)?.video || fallbackVideo(e));
+  return { videos, retrySoon: lookupFailed && videos.some((v) => !v.uploadDate) };
 }
 
 function fromApi(item: any): PostVideo {
