@@ -7,9 +7,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { getPostVideos } from "../../lib/youtube-server";
 import {
   findYouTubeEmbeds,
-  getPostVideos,
   hasVideoSchemaFields,
   renderVideoFacade,
   replaceYouTubeEmbeds,
@@ -432,6 +432,33 @@ test("a video the API doesn't return is rechecked after an hour, not a day", asy
     if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
     else process.env.YOUTUBE_API_KEY = saved.key;
   }
+});
+
+test("paragraph and wrapper ids survive the conversion", () => {
+  const first = replaceYouTubeEmbeds(`<p id="demo"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe> Some text after</p>`, []);
+  assert.match(first, /<\/figure><p id="demo"> Some text after<\/p>$/);
+  const only = replaceYouTubeEmbeds(`<p id="solo"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></p>`, []);
+  assert.match(only, /^<figure id="solo" class="blog-video"/);
+  const div = replaceYouTubeEmbeds(`<div id="vid" class="wrap"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></div>`, []);
+  assert.match(div, /^<figure id="vid" class="blog-video"/);
+});
+
+test("&nbsp; or <br> beside the iframe doesn't leave an empty paragraph", () => {
+  for (const html of [
+    `<p>&nbsp;<iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></p>`,
+    `<p><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe><br></p>`,
+  ]) {
+    assert.match(replaceYouTubeEmbeds(html, []), /^<figure class="blog-video"[\s\S]*<\/figure>$/, html);
+  }
+});
+
+test("noscript fallbacks are left alone and lazy-loaded data-src iframes convert", () => {
+  const html =
+    `<iframe data-src="https://www.youtube.com/embed/W6kh-TCUQH0" src="about:blank" class="lazyload"></iframe>` +
+    `<noscript><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></noscript>`;
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.match(out, /^<figure class="blog-video"[\s\S]*<\/figure><noscript><iframe src="https:\/\/www\.youtube\.com\/embed\/W6kh-TCUQH0"><\/iframe><\/noscript>$/);
+  assert.deepEqual(findYouTubeEmbeds(html).map((e) => e.youtubeId), ["W6kh-TCUQH0"]);
 });
 
 test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
