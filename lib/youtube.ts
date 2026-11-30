@@ -1,5 +1,3 @@
-import { REVALIDATE_CONTENT } from "./isr";
-
 export interface PostVideo {
   youtubeId: string;
   title: string;
@@ -14,7 +12,7 @@ export interface PostVideo {
   channelId?: string;
 }
 
-interface EmbedMatch {
+export interface EmbedMatch {
   youtubeId: string;
   /** Orientation implied by the WordPress markup (aspect class or iframe size). */
   orientation?: PostVideo["orientation"];
@@ -42,7 +40,8 @@ const IFRAME_SOURCE =
   "|" + IFRAME;
 const IFRAME_REGEX = new RegExp(IFRAME_SOURCE, "gi");
 // A <figure> (WordPress embed block, or any figure that may hold an iframe), or the above.
-const EMBED_REGEX = new RegExp(String.raw`<figure\b[^>]*>[\s\S]*?<\/figure>|` + IFRAME_SOURCE, "gi");
+// <noscript> fallbacks (lazy-load plugins) are matched only so they can be left untouched.
+const EMBED_REGEX = new RegExp(String.raw`<noscript\b[^>]*>[\s\S]*?<\/noscript>|<figure\b[^>]*>[\s\S]*?<\/figure>|` + IFRAME_SOURCE, "gi");
 const PARAGRAPH_SPLIT = new RegExp(String.raw`^(<p\b[^>]*>)([\s\S]*?)(` + IFRAME + String.raw`)([\s\S]*)<\/p>$`, "i");
 const INLINE_TAG = /<(\/?)(a|abbr|b|cite|code|em|i|label|mark|q|s|small|span|strong|sub|sup|u)\b[^>]*>/gi;
 
@@ -104,6 +103,13 @@ function playerParams(url: string): string | undefined {
   return params.toString() || undefined;
 }
 
+const EMBED_SRC = /^(?:https?:)?\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i;
+
+/** The iframe's YouTube URL: `src`, or `data-src` when a lazy-load plugin moved it there. */
+function iframeSrc(iframe: string): string {
+  return [attr(iframe, "src"), attr(iframe, "data-src")].find((u) => u && EMBED_SRC.test(u)) || attr(iframe, "src") || "";
+}
+
 function sizeOrientation(iframe: string): PostVideo["orientation"] | undefined {
   const w = Number(attr(iframe, "width"));
   const h = Number(attr(iframe, "height"));
@@ -117,7 +123,7 @@ function parseEmbed(markup: string): EmbedMatch | null {
     const classes = ` ${attr(open, "class") || ""} `;
     if (!/\swp-block-embed\s/.test(classes) || !/\sis-provider-youtube\s/.test(classes)) return null;
     const iframe = markup.match(/<iframe\b[^>]*>/i)?.[0];
-    const url = (iframe && attr(iframe, "src")) || markup.match(YOUTUBE_URL)?.[0] || "";
+    const url = (iframe && iframeSrc(iframe)) || markup.match(YOUTUBE_URL)?.[0] || "";
     const id = url.match(ID_IN_URL)?.[1];
     if (!id || NOT_VIDEO_IDS.has(id)) return null;
     const caption = markup.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1].trim();
@@ -131,8 +137,8 @@ function parseEmbed(markup: string): EmbedMatch | null {
     };
   }
   const iframe = markup.match(/<iframe\b[^>]*>/i)?.[0] || "";
-  const src = attr(iframe, "src") || "";
-  const id = /^(?:https?:)?\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i.test(src) ? src.match(ID_IN_URL)?.[1] : undefined;
+  const src = iframeSrc(iframe);
+  const id = EMBED_SRC.test(src) ? src.match(ID_IN_URL)?.[1] : undefined;
   if (!id || NOT_VIDEO_IDS.has(id)) return null;
   return { youtubeId: id, orientation: sizeOrientation(iframe), title: attr(iframe, "title"), params: playerParams(src) };
 }
@@ -142,6 +148,7 @@ type OnEmbed = (embed: EmbedMatch) => string;
 /** Runs `onEmbed` for every YouTube embed and swaps the markup for its return value. */
 function transformEmbeds(html: string, onEmbed: OnEmbed): string {
   return html.replace(EMBED_REGEX, (markup) => {
+    if (/^<noscript/i.test(markup)) return markup;
     if (/^<figure/i.test(markup)) {
       const embed = parseEmbed(markup);
       if (embed) return onEmbed(embed);
@@ -158,19 +165,29 @@ function replaceIframeMarkup(markup: string, onEmbed: OnEmbed): string {
     const [, open, before, iframe, after] = markup.match(PARAGRAPH_SPLIT)!;
     // Inside an inline wrapper (<span>, <a>…) a split would cut it open: leave the paragraph as is.
     if (!inlineBalanced(before)) return markup;
-    // The second half must not repeat the paragraph's id.
+    // The id stays on the first half that is kept; it never appears twice.
     const openRest = open.replace(/\s+id\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
-    const rest = `${openRest}${after}</p>`;
     const embed = parseEmbed(iframe);
     if (!embed) {
       // A non-YouTube iframe first (Vimeo, CodePen…): keep it, and look for YouTube in the rest.
+      const rest = `${openRest}${after}</p>`;
       return findYouTubeEmbeds(rest).length ? `${open}${before}${iframe}</p>${transformEmbeds(rest, onEmbed)}` : markup;
     }
-    return (before.trim() ? `${open}${before}</p>` : "") + onEmbed(embed) + (after.trim() ? transformEmbeds(rest, onEmbed) : "");
+    if (isBlank(before) && isBlank(after)) return withId(onEmbed(embed), attr(open, "id"));
+    if (isBlank(before)) return onEmbed(embed) + transformEmbeds(`${open}${after}</p>`, onEmbed);
+    return `${open}${before}</p>` + onEmbed(embed) + (isBlank(after) ? "" : transformEmbeds(`${openRest}${after}</p>`, onEmbed));
   }
   const embed = parseEmbed(markup);
-  return embed ? onEmbed(embed) : markup;
+  if (!embed) return markup;
+  // A wrapper <div> replaced whole hands its id to the player, so anchor links still land.
+  return /^<div\b/i.test(markup) ? withId(onEmbed(embed), attr(markup.match(/^<div\b[^>]*>/i)![0], "id")) : onEmbed(embed);
 }
+
+/** `&nbsp;` and `<br>` alone would leave an empty paragraph behind. */
+const isBlank = (html: string) => !html.replace(/&nbsp;|&#160;|<br\s*\/?>/gi, "").trim();
+
+const withId = (html: string, id: string | undefined) =>
+  id && html.startsWith("<figure") ? html.replace(/^<figure/, `<figure id="${escapeHtml(decode(id))}"`) : html;
 
 /** YouTube embeds in post HTML, in order, first occurrence of each id. */
 export function findYouTubeEmbeds(html: string): EmbedMatch[] {
@@ -227,123 +244,6 @@ export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string 
     const orientation = embed.orientation || video.orientation;
     return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, params: embed.params });
   });
-}
-
-// Half the revalidate interval, so a regeneration never reuses metadata older than one interval.
-const CACHE_TTL_MS = (REVALIDATE_CONTENT * 1000) / 2;
-// "Not returned" (private, scheduled or deleted) is rechecked sooner: a scheduled video may go live.
-const NOT_FOUND_TTL_MS = 60 * 60 * 1000;
-const API_PAUSE_MS = 10 * 60 * 1000;
-const CACHE_MAX = 1000;
-// Expired entries stay as the fallback for a failed refresh, so the map is capped instead.
-// `video: null` records "the API doesn't return this id" (deleted/private) for the same TTL.
-const cache = new Map<string, { video: PostVideo | null; fetchedAt: number }>();
-const remember = (id: string, video: PostVideo | null, fetchedAt: number) => {
-  cache.delete(id);
-  cache.set(id, { video, fetchedAt });
-  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
-};
-let warnedNoKey = false;
-const warnedPortrait = new Set<string>();
-const warnedNotFound = new Set<string>();
-let apiPausedUntil = 0;
-
-const firstParagraph = (text: string) => {
-  const p = text.split(/\n\s*\n/)[0].trim();
-  if (p.length <= 500) return p;
-  const cut = p.lastIndexOf(" ", 497);
-  return `${p.slice(0, cut > 0 ? cut : 497)}…`;
-};
-
-/**
- * Server-only (getStaticProps). Resolves the post's YouTube embeds with the
- * YouTube Data API so VideoObject gets a real uploadDate and duration. Without
- * YOUTUBE_API_KEY, or if the call fails, videos keep only what the embed markup
- * gives (no uploadDate), so the player renders but no VideoObject is emitted.
- */
-export async function getPostVideos(
-  html: string | undefined | null
-): Promise<{ videos: PostVideo[]; retrySoon: boolean }> {
-  const embeds = html ? findYouTubeEmbeds(html) : [];
-  if (!embeds.length) return { videos: [], retrySoon: false };
-  const key = process.env.YOUTUBE_API_KEY;
-  const now = Date.now();
-  const fresh = (id: string) => {
-    const hit = cache.get(id);
-    return Boolean(hit && now - hit.fetchedAt < (hit.video ? CACHE_TTL_MS : NOT_FOUND_TTL_MS));
-  };
-  const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
-  let lookupFailed = Boolean(key && missing.length && now < apiPausedUntil);
-  if (key && missing.length && now >= apiPausedUntil) {
-    for (let i = 0; i < missing.length; i += 50) {
-      const batch = missing.slice(i, i + 50);
-      try {
-        const url =
-          `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,player&maxWidth=1280` +
-          `&id=${batch.join(",")}&key=${encodeURIComponent(key)}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const listed = new Set<string>();
-        for (const item of data.items || []) {
-          listed.add(item?.id);
-          try {
-            remember(item.id, fromApi(item), now);
-          } catch {
-            // A malformed item keeps its previous entry; it shouldn't block the rest.
-          }
-        }
-        // Not returned by a successful call: deleted or private. Stop describing it, and don't
-        // spend quota asking again until the entry expires.
-        for (const id of batch) if (!listed.has(id)) remember(id, null, now);
-      } catch (error) {
-        lookupFailed = true;
-        // Back off so an outage or exhausted quota costs one request and one warning, not one per post.
-        apiPausedUntil = Date.now() + API_PAUSE_MS;
-        console.warn("[youtube] metadata lookup failed; pausing lookups for 10 minutes:", String(error));
-        break;
-      }
-    }
-  } else if (!key && !warnedNoKey) {
-    warnedNoKey = true;
-    console.warn("[youtube] YOUTUBE_API_KEY is not set; rendering players without VideoObject.");
-  }
-  // A stale entry beats no entry: if the refresh failed, keep the last good metadata.
-  const videos = embeds.map((e) => cache.get(e.youtubeId)?.video || fallbackVideo(e));
-  embeds.forEach((e, i) => {
-    if ((e.orientation || videos[i].orientation) !== "portrait" || warnedPortrait.has(e.youtubeId)) return;
-    warnedPortrait.add(e.youtubeId);
-    console.warn(
-      `[youtube] ${e.youtubeId} is a vertical (9:16) video; it plays in the 16:9 player with black bars. ` +
-        "Embed a 16:9 version for a full-width player."
-    );
-  });
-  const notReturned = embeds.filter((e) => cache.get(e.youtubeId)?.video === null).map((e) => e.youtubeId);
-  for (const id of notReturned) {
-    if (warnedNotFound.has(id)) continue;
-    warnedNotFound.add(id);
-    console.warn(`[youtube] ${id} wasn't returned by the YouTube API (private, scheduled or deleted); its player renders without VideoObject.`);
-  }
-  return { videos, retrySoon: notReturned.length > 0 || (lookupFailed && videos.some((v) => !v.uploadDate)) };
-}
-
-function fromApi(item: any): PostVideo {
-  const t = item.snippet?.thumbnails || {};
-  const thumb = t.maxres || t.standard || t.high || t.medium || t.default;
-  const w = Number(item.player?.embedWidth);
-  const h = Number(item.player?.embedHeight);
-  const description = firstParagraph(item.snippet?.description || "");
-  const duration: string | undefined = item.contentDetails?.duration;
-  return {
-    youtubeId: item.id,
-    title: item.snippet?.title || "",
-    ...(description ? { description } : {}),
-    ...(item.snippet?.publishedAt ? { uploadDate: item.snippet.publishedAt } : {}),
-    ...(duration && /[1-9]/.test(duration) ? { duration } : {}),
-    thumbnailUrl: thumb?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-    orientation: w && h && h > w ? "portrait" : "landscape",
-    ...(item.snippet?.channelId ? { channelId: item.snippet.channelId } : {}),
-  };
 }
 
 /** True when the video has everything Google requires for a VideoObject. */

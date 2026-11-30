@@ -43,7 +43,8 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
-import { getPostVideos, hasVideoSchemaFields } from "../../lib/youtube";
+import { hasVideoSchemaFields } from "../../lib/youtube";
+import { getPostVideos } from "../../lib/youtube-server";
 
 // Apply all HTML transformations in one synchronous pass so the
 // transformed content is available at render time (SSR-friendly) and
