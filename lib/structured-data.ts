@@ -598,6 +598,8 @@ export const getBlogPostingSchema = ({
   return schema;
 };
 
+const KEPLOY_YOUTUBE_CHANNEL_ID = "UC6OTg7F4o0WkmNtSoob34lg";
+
 export const videoSchemaId = (url: string, index: number) => `${url}#video${index ? `-${index + 1}` : ""}`;
 
 /**
@@ -616,9 +618,10 @@ export const getVideoObjectSchema = (video: PostVideo, url: string, index = 0) =
     thumbnailUrl: video.thumbnailUrl,
     uploadDate: video.uploadDate,
     embedUrl: `https://www.youtube.com/embed/${video.youtubeId}`,
-    creator: orgReference(),
     isPartOf: { "@type": "WebPage", "@id": url },
   };
+  // Only Keploy's own channel is credited to Keploy; other channels' videos get no creator.
+  if (video.channelId === KEPLOY_YOUTUBE_CHANNEL_ID) schema.creator = orgReference();
   if (video.description) schema.description = video.description;
   if (video.duration) schema.duration = video.duration;
   return schema;
