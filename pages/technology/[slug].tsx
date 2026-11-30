@@ -28,6 +28,7 @@ import {
   getBreadcrumbListSchema,
   getFAQPageSchema,
   getSoftwareSourceCodeSchema,
+  getVideoObjectSchema,
   getDefinedTermSetSchema,
   SITE_URL,
 } from "../../lib/structured-data";
@@ -40,6 +41,7 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
+import { getBlogVideoForSlug } from "../../config/blog-videos";
 
 const postBody = ({ content, post }) => {
   const urlPattern = /https:\/\/keploy\.io\/wp\/author\/[^\/]+\//g;
@@ -52,7 +54,7 @@ const postBody = ({ content, post }) => {
   return replacedContent;
 };
 
-export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals }) {
+export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, video }) {
   const router = useRouter();
   const { slug } = router.query;
   const morePosts = posts?.edges;
@@ -197,6 +199,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
         reviewerName: reviewAuthorName || undefined,
         reviewerImage: reviewAuthorImageUrl || undefined,
         reviewerDescription: reviewAuthorDescription || undefined,
+        hasVideo: Boolean(video),
       })
     );
     const howTo = getHowToSchema(post, postUrl, safeTitle, safeDescription);
@@ -209,6 +212,9 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     // flatten code/tables into answers. Linked to the post WebPage via @id.
     if (faqs.length) {
       structuredData.push(getFAQPageSchema(faqs, postUrl));
+    }
+    if (video) {
+      structuredData.push(getVideoObjectSchema(video, postUrl));
     }
     for (const language of codeLanguages) {
       structuredData.push(
@@ -285,6 +291,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
               authorDescription={blogWriterDescription || "An author for keploy's blog."}
               slug={slug}
               contentModals={contentModals}
+              video={video}
               ReviewAuthorDetails={
                 reviewAuthorDetails &&
                 reviewAuthorDetails?.length > 0 &&
@@ -391,6 +398,7 @@ export const getStaticProps: GetStaticProps = async ({
         posts: moreStories?.techMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slugParam),
+        video: getBlogVideoForSlug(data.post?.slug || slugParam),
       },
       revalidate: REVALIDATE_CONTENT,
     };
