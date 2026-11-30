@@ -1,13 +1,17 @@
+import { REVALIDATE_CONTENT } from "./isr";
+
 export interface PostVideo {
   youtubeId: string;
   title: string;
   description?: string;
   /** ISO 8601, from the YouTube Data API. Missing when the API was unavailable. */
   uploadDate?: string;
-  /** ISO 8601 duration, from the YouTube Data API. */
+  /** ISO 8601 duration, from the YouTube Data API. Omitted for zero (live streams). */
   duration?: string;
   thumbnailUrl: string;
   orientation: "landscape" | "portrait";
+  /** Owning channel, from the YouTube Data API. */
+  channelId?: string;
 }
 
 interface EmbedMatch {
@@ -18,13 +22,17 @@ interface EmbedMatch {
   title?: string;
   /** Caption HTML the writer added to the embed block. */
   caption?: string;
+  /** Start time in seconds set on the embed or the pasted URL. */
+  start?: number;
 }
 
 const NOT_VIDEO_IDS = new Set(["videoseries", "live_stream"]);
 const ID_IN_URL =
   /(?:youtube(?:-nocookie)?\.com\/(?:embed\/|shorts\/|live\/|watch\?(?:[^"'\s<>]*?&(?:amp;)?)?v=)|youtu\.be\/)([\w-]{11})(?![\w-])/i;
-// A WordPress embed block (resolved iframe or unresolved URL), or a bare YouTube iframe.
+const YOUTUBE_URL = /(?:https?:)?\/\/(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\/[^\s"'<>]*/i;
+// A <figure> (WordPress embed block, or any figure that may hold an iframe), or a bare iframe.
 const EMBED_REGEX = /<figure\b[^>]*>[\s\S]*?<\/figure>|<iframe\b[^>]*>\s*<\/iframe>/gi;
+const IFRAME_REGEX = /<iframe\b[^>]*>\s*<\/iframe>/gi;
 
 const attr = (tag: string, name: string) =>
   tag.match(new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"))?.slice(2).find((v) => v !== undefined);
@@ -42,27 +50,15 @@ const decode = (s: string) =>
 export const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-function parseEmbed(markup: string): EmbedMatch | null {
-  if (markup.toLowerCase().startsWith("<figure")) {
-    const open = markup.match(/^<figure\b[^>]*>/i)![0];
-    const classes = ` ${attr(open, "class") || ""} `;
-    if (!/\swp-block-embed\s/.test(classes) || !/\sis-provider-youtube\s/.test(classes)) return null;
-    const id = markup.match(ID_IN_URL)?.[1];
-    if (!id || NOT_VIDEO_IDS.has(id)) return null;
-    const iframe = markup.match(/<iframe\b[^>]*>/i)?.[0];
-    const caption = markup.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1].trim();
-    const aspect = classes.match(/\swp-embed-aspect-(\d+)-(\d+)\s/);
-    return {
-      youtubeId: id,
-      orientation: aspect ? (Number(aspect[2]) > Number(aspect[1]) ? "portrait" : "landscape") : iframe ? sizeOrientation(iframe) : undefined,
-      title: iframe ? attr(iframe, "title") : undefined,
-      caption: caption || undefined,
-    };
-  }
-  const src = attr(markup, "src") || "";
-  const id = /^(?:https?:)?\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i.test(src) ? src.match(ID_IN_URL)?.[1] : undefined;
-  if (!id || NOT_VIDEO_IDS.has(id)) return null;
-  return { youtubeId: id, orientation: sizeOrientation(markup), title: attr(markup, "title") };
+/** `start=90`, `t=90`, `t=90s` or `t=1h2m3s` from a YouTube URL. */
+function parseStart(url: string): number | undefined {
+  const q = decode(url);
+  const start = q.match(/[?&]start=(\d+)/)?.[1];
+  if (start) return Number(start) || undefined;
+  const t = q.match(/[?&]t=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?(?=&|#|$)/);
+  if (!t) return undefined;
+  const seconds = Number(t[1] || 0) * 3600 + Number(t[2] || 0) * 60 + Number(t[3] || 0);
+  return seconds || undefined;
 }
 
 function sizeOrientation(iframe: string): PostVideo["orientation"] | undefined {
@@ -72,18 +68,53 @@ function sizeOrientation(iframe: string): PostVideo["orientation"] | undefined {
   return h > w ? "portrait" : "landscape";
 }
 
+function parseEmbed(markup: string): EmbedMatch | null {
+  if (markup.toLowerCase().startsWith("<figure")) {
+    const open = markup.match(/^<figure\b[^>]*>/i)![0];
+    const classes = ` ${attr(open, "class") || ""} `;
+    if (!/\swp-block-embed\s/.test(classes) || !/\sis-provider-youtube\s/.test(classes)) return null;
+    const iframe = markup.match(/<iframe\b[^>]*>/i)?.[0];
+    const url = (iframe && attr(iframe, "src")) || markup.match(YOUTUBE_URL)?.[0] || "";
+    const id = url.match(ID_IN_URL)?.[1];
+    if (!id || NOT_VIDEO_IDS.has(id)) return null;
+    const caption = markup.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1].trim();
+    const aspect = classes.match(/\swp-embed-aspect-(\d+)-(\d+)\s/);
+    return {
+      youtubeId: id,
+      orientation: aspect ? (Number(aspect[2]) > Number(aspect[1]) ? "portrait" : "landscape") : iframe ? sizeOrientation(iframe) : undefined,
+      title: iframe ? attr(iframe, "title") : undefined,
+      caption: caption || undefined,
+      start: parseStart(url),
+    };
+  }
+  const src = attr(markup, "src") || "";
+  const id = /^(?:https?:)?\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i.test(src) ? src.match(ID_IN_URL)?.[1] : undefined;
+  if (!id || NOT_VIDEO_IDS.has(id)) return null;
+  return { youtubeId: id, orientation: sizeOrientation(markup), title: attr(markup, "title"), start: parseStart(src) };
+}
+
+/** Runs `onEmbed` for every YouTube embed and swaps the markup for its return value. */
+function transformEmbeds(html: string, onEmbed: (embed: EmbedMatch) => string): string {
+  return html.replace(EMBED_REGEX, (markup) => {
+    const embed = parseEmbed(markup);
+    if (embed) return onEmbed(embed);
+    if (!/^<figure/i.test(markup)) return markup;
+    // Not an embed block, but a Custom HTML figure can still hold a bare YouTube iframe.
+    return markup.replace(IFRAME_REGEX, (iframe) => {
+      const inner = parseEmbed(iframe);
+      return inner ? onEmbed(inner) : iframe;
+    });
+  });
+}
+
 /** YouTube embeds in post HTML, in order, first occurrence of each id. */
 export function findYouTubeEmbeds(html: string): EmbedMatch[] {
-  const seen = new Set<string>();
-  const out: EmbedMatch[] = [];
-  for (const markup of html.match(EMBED_REGEX) || []) {
-    const embed = parseEmbed(markup);
-    if (embed && !seen.has(embed.youtubeId)) {
-      seen.add(embed.youtubeId);
-      out.push(embed);
-    }
-  }
-  return out;
+  const byId = new Map<string, EmbedMatch>();
+  transformEmbeds(html, (embed) => {
+    if (!byId.has(embed.youtubeId)) byId.set(embed.youtubeId, embed);
+    return "";
+  });
+  return Array.from(byId.values());
 }
 
 export function fallbackVideo(embed: EmbedMatch): PostVideo {
@@ -96,18 +127,19 @@ export function fallbackVideo(embed: EmbedMatch): PostVideo {
 }
 
 /** Click-to-load player: a poster and a real watch link; post-body swaps in the iframe on click. */
-export function renderVideoFacade(video: PostVideo, caption?: string): string {
-  const title = video.title || "YouTube video";
-  const label = escapeHtml(title);
+export function renderVideoFacade(video: PostVideo, options: { caption?: string; start?: number } = {}): string {
+  const label = escapeHtml(video.title || "YouTube video");
   const portrait = video.orientation === "portrait";
+  const start = options.start ? Math.floor(options.start) : 0;
   return (
     `<figure class="blog-video${portrait ? " blog-video--portrait" : ""}" data-testid="blog-video">` +
     `<div class="blog-video__frame">` +
-    `<a class="blog-video__play" href="https://www.youtube.com/watch?v=${video.youtubeId}" data-video-id="${video.youtubeId}" data-video-title="${label}" aria-label="Play video: ${label}">` +
+    `<a class="blog-video__play" href="https://www.youtube.com/watch?v=${video.youtubeId}${start ? `&amp;t=${start}s` : ""}" ` +
+    `data-video-id="${video.youtubeId}"${start ? ` data-video-start="${start}"` : ""} data-video-title="${label}" aria-label="Play video: ${label}">` +
     `<img src="${escapeHtml(video.thumbnailUrl)}" alt="" width="${portrait ? 720 : 1280}" height="${portrait ? 1280 : 720}" loading="lazy" decoding="async">` +
     `<span class="blog-video__icon" aria-hidden="true"></span>` +
     `</a></div>` +
-    `<figcaption>${caption ?? label}</figcaption>` +
+    (options.caption ? `<figcaption>${options.caption}</figcaption>` : "") +
     `</figure>`
   );
 }
@@ -115,18 +147,23 @@ export function renderVideoFacade(video: PostVideo, caption?: string): string {
 /** Replaces every YouTube embed in the post HTML with the click-to-load player. */
 export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string {
   const byId = new Map(videos.map((v) => [v.youtubeId, v]));
-  return html.replace(EMBED_REGEX, (markup) => {
-    const embed = parseEmbed(markup);
-    if (!embed) return markup;
-    return renderVideoFacade(byId.get(embed.youtubeId) || fallbackVideo(embed), embed.caption);
+  return transformEmbeds(html, (embed) => {
+    const video = byId.get(embed.youtubeId) || fallbackVideo(embed);
+    // The WordPress block's aspect is what the writer chose; the API's is the fallback.
+    const orientation = embed.orientation || video.orientation;
+    return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, start: embed.start });
   });
 }
 
-const cache = new Map<string, PostVideo>();
+const CACHE_TTL_MS = REVALIDATE_CONTENT * 1000;
+const cache = new Map<string, { video: PostVideo; fetchedAt: number }>();
+let warnedNoKey = false;
 
 const firstParagraph = (text: string) => {
   const p = text.split(/\n\s*\n/)[0].trim();
-  return p.length > 500 ? `${p.slice(0, p.lastIndexOf(" ", 497))}…` : p;
+  if (p.length <= 500) return p;
+  const cut = p.lastIndexOf(" ", 497);
+  return `${p.slice(0, cut > 0 ? cut : 497)}…`;
 };
 
 /**
@@ -139,23 +176,31 @@ export async function getPostVideos(html: string | undefined | null): Promise<Po
   const embeds = html ? findYouTubeEmbeds(html) : [];
   if (!embeds.length) return [];
   const key = process.env.YOUTUBE_API_KEY;
-  const missing = embeds.map((e) => e.youtubeId).filter((id) => !cache.has(id));
+  const now = Date.now();
+  const fresh = (id: string) => {
+    const hit = cache.get(id);
+    return hit && now - hit.fetchedAt < CACHE_TTL_MS ? hit.video : undefined;
+  };
+  const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
   if (key && missing.length) {
-    try {
-      const url =
-        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,player&maxWidth=1280` +
-        `&id=${missing.join(",")}&key=${encodeURIComponent(key)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      for (const item of data.items || []) cache.set(item.id, fromApi(item));
-    } catch (error) {
-      console.warn("[youtube] metadata lookup failed, rendering players without VideoObject:", String(error));
+    for (let i = 0; i < missing.length; i += 50) {
+      try {
+        const url =
+          `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,player&maxWidth=1280` +
+          `&id=${missing.slice(i, i + 50).join(",")}&key=${encodeURIComponent(key)}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        for (const item of data.items || []) cache.set(item.id, { video: fromApi(item), fetchedAt: now });
+      } catch (error) {
+        console.warn("[youtube] metadata lookup failed, rendering players without VideoObject:", String(error));
+      }
     }
-  } else if (!key) {
+  } else if (!key && !warnedNoKey) {
+    warnedNoKey = true;
     console.warn("[youtube] YOUTUBE_API_KEY is not set; rendering players without VideoObject.");
   }
-  return embeds.map((e) => cache.get(e.youtubeId) || fallbackVideo(e));
+  return embeds.map((e) => fresh(e.youtubeId) || fallbackVideo(e));
 }
 
 function fromApi(item: any): PostVideo {
@@ -164,14 +209,16 @@ function fromApi(item: any): PostVideo {
   const w = Number(item.player?.embedWidth);
   const h = Number(item.player?.embedHeight);
   const description = firstParagraph(item.snippet?.description || "");
+  const duration: string | undefined = item.contentDetails?.duration;
   return {
     youtubeId: item.id,
     title: item.snippet?.title || "",
     ...(description ? { description } : {}),
     ...(item.snippet?.publishedAt ? { uploadDate: item.snippet.publishedAt } : {}),
-    ...(item.contentDetails?.duration ? { duration: item.contentDetails.duration } : {}),
+    ...(duration && /[1-9]/.test(duration) ? { duration } : {}),
     thumbnailUrl: thumb?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
     orientation: w && h && h > w ? "portrait" : "landscape",
+    ...(item.snippet?.channelId ? { channelId: item.snippet.channelId } : {}),
   };
 }
 

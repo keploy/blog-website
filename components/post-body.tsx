@@ -248,7 +248,8 @@ export default function PostBody({
       if (!link) return;
       e.preventDefault();
       const iframe = document.createElement("iframe");
-      iframe.src = `https://www.youtube-nocookie.com/embed/${link.dataset.videoId}?autoplay=1&playsinline=1&rel=0`;
+      const start = link.dataset.videoStart ? `&start=${link.dataset.videoStart}` : "";
+      iframe.src = `https://www.youtube-nocookie.com/embed/${link.dataset.videoId}?autoplay=1&playsinline=1&rel=0${start}`;
       iframe.title = link.dataset.videoTitle || "YouTube video";
       iframe.allow = "accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture";
       iframe.allowFullscreen = true;
