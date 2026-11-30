@@ -136,12 +136,12 @@ test("getPostVideos returns fallbacks without an API key and no schema-ready vid
   const warn = console.warn;
   console.warn = () => {};
   try {
-    const videos = await getPostVideos(block("Zz9-_abcdeF", "9-16"));
+    const { videos } = await getPostVideos(block("Zz9-_abcdeF", "9-16"));
     assert.equal(videos.length, 1);
     assert.equal(videos[0].orientation, "portrait");
     assert.equal(videos[0].uploadDate, undefined);
     assert.ok(!hasVideoSchemaFields(videos[0]));
-    assert.deepEqual(await getPostVideos(null), []);
+    assert.deepEqual(await getPostVideos(null), { videos: [], retrySoon: false });
   } finally {
     console.warn = warn;
     if (saved !== undefined) process.env.YOUTUBE_API_KEY = saved;
@@ -174,7 +174,7 @@ test("getPostVideos maps a YouTube Data API response", async () => {
     );
   }) as typeof fetch;
   try {
-    const [v] = await getPostVideos(block("Ab3-_xyzQ12"));
+    const { videos: [v] } = await getPostVideos(block("Ab3-_xyzQ12"));
     assert.match(requested, /part=snippet,contentDetails,player&maxWidth=1280&id=Ab3-_xyzQ12&key=test-key/);
     assert.deepEqual(v, {
       youtubeId: "Ab3-_xyzQ12",
@@ -208,7 +208,7 @@ test("API lookups are batched 50 ids at a time, skip zero durations and trim lon
     })) }), { status: 200 });
   }) as typeof fetch;
   try {
-    const videos = await getPostVideos(ids.map((id) => block(id)).join(""));
+    const { videos } = await getPostVideos(ids.map((id) => block(id)).join(""));
     assert.deepEqual(calls.map((c) => c.length), [50, 1]);
     assert.equal(videos.length, 51);
     assert.equal(videos[0].duration, undefined);
@@ -240,19 +240,82 @@ test("a failed refresh keeps the last good metadata and pauses further lookups",
   }) as typeof fetch;
   try {
     const html = block("Stale-ok123");
-    assert.ok(hasVideoSchemaFields((await getPostVideos(html))[0]));
+    assert.ok(hasVideoSchemaFields((await getPostVideos(html)).videos[0]));
     const later = Date.now() + 2 * 86400 * 1000;
     Date.now = () => later;
     fail = true;
-    const [stale] = await getPostVideos(html);
+    const { videos: [stale], retrySoon } = await getPostVideos(html);
     assert.equal(stale.uploadDate, "2026-01-01T00:00:00Z", "stale entry used after a failed refresh");
+    assert.equal(retrySoon, false, "no retry needed when the stale entry still has schema fields");
     const before = calls;
-    await getPostVideos(block("Paused-0001"));
+    const paused = await getPostVideos(block("Paused-0001"));
     assert.equal(calls, before, "no request while lookups are paused");
+    assert.equal(paused.retrySoon, true, "a page with no usable metadata asks for an early revalidate");
   } finally {
     globalThis.fetch = saved.fetch;
     Date.now = saved.now;
     console.warn = saved.warn;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
+});
+
+test("a paragraph with text around the iframe is split around the player", () => {
+  const html = `<p class="x">Watch: <iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe> then read on.</p>`;
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.match(out, /^<p class="x">Watch: <\/p><figure class="blog-video"[\s\S]*<\/figure><p class="x"> then read on\.<\/p>$/);
+  assert.ok(!/<p[^>]*>[^<]*<figure/.test(out.replace(/^<p class="x">Watch: <\/p>/, "")));
+  const two = `<p>A <iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe> B <iframe src="https://www.youtube.com/embed/nUbQKVZ8Cuc"></iframe> C</p>`;
+  const outTwo = replaceYouTubeEmbeds(two, []);
+  assert.equal((outTwo.match(/data-testid="blog-video"/g) || []).length, 2);
+  assert.ok(!/<iframe/.test(outTwo));
+});
+
+test("emoji entities in iframe titles decode to the right character", () => {
+  const out = replaceYouTubeEmbeds(`<iframe title="Fun &#128512; &#x1F680; video" src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe>`, []);
+  assert.match(out, /aria-label="Play video: Fun 😀 🚀 video"/);
+});
+
+test("the watch link keeps the playlist position", () => {
+  const out = replaceYouTubeEmbeds(`<iframe src="https://www.youtube.com/embed/W6kh-TCUQH0?list=PLabc&amp;index=3"></iframe>`, []);
+  assert.match(out, /href="https:\/\/www\.youtube\.com\/watch\?v=W6kh-TCUQH0&amp;list=PLabc&amp;index=3"/);
+});
+
+test("a deleted video loses its metadata and a malformed item doesn't pause lookups", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch, now: Date.now };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  let gone = false;
+  let calls = 0;
+  globalThis.fetch = (async (url: string) => {
+    calls++;
+    const ids = new URL(url).searchParams.get("id")!.split(",");
+    const items = ids.flatMap((id): unknown[] => {
+      if (id === "Gone-vid001" && gone) return [];
+      if (id === "Broken-item") return [{ id, snippet: { title: "x", description: 123, publishedAt: "2026-01-01T00:00:00Z" } }];
+      return [{ id, snippet: { title: id, publishedAt: "2026-01-01T00:00:00Z", thumbnails: {} } }];
+    });
+    return new Response(JSON.stringify({ items }), { status: 200 });
+  }) as typeof fetch;
+  // Run past the lookup pause the stale-cache test leaves behind (module state).
+  const base = saved.now() + 5 * 86400 * 1000;
+  Date.now = () => base;
+  try {
+    assert.ok(hasVideoSchemaFields((await getPostVideos(block("Gone-vid001"))).videos[0]));
+    const later = base + 2 * 86400 * 1000;
+    Date.now = () => later;
+    gone = true;
+    const { videos: [deleted], retrySoon } = await getPostVideos(block("Gone-vid001"));
+    assert.equal(deleted.uploadDate, undefined, "a video the API no longer returns gets no VideoObject");
+    assert.equal(retrySoon, false, "a deleted video is not a failed lookup");
+    const { videos } = await getPostVideos(block("Broken-item") + block("Fine-vid001"));
+    assert.equal(videos[0].uploadDate, undefined);
+    assert.ok(hasVideoSchemaFields(videos[1]), "the good item in the same batch still resolves");
+    const before = calls;
+    await getPostVideos(block("Next-vid001"));
+    assert.equal(calls, before + 1, "lookups are not paused by a malformed item");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    Date.now = saved.now;
     if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
     else process.env.YOUTUBE_API_KEY = saved.key;
   }
