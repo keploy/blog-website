@@ -1,9 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BlogVideo as BlogVideoData } from "../config/blog-videos";
 
 // Poster + link until clicked: no YouTube iframe or player script loads with the page.
 export default function BlogVideo({ video }: { video: BlogVideoData }) {
   const [playing, setPlaying] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  // The focused poster link unmounts on play; hand focus to the player instead of <body>.
+  useEffect(() => {
+    if (playing) iframeRef.current?.focus({ preventScroll: true });
+  }, [playing]);
   const portrait = video.orientation === "portrait";
   const embedUrl = `https://www.youtube-nocookie.com/embed/${video.youtubeId}?autoplay=1&playsinline=1&rel=0`;
 
@@ -19,6 +25,7 @@ export default function BlogVideo({ video }: { video: BlogVideoData }) {
       >
         {playing ? (
           <iframe
+            ref={iframeRef}
             src={embedUrl}
             title={video.title}
             allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
