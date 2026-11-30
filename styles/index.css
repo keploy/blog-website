@@ -139,20 +139,12 @@ figure.blog-video {
   width: 100%;
 }
 
-figure.blog-video--portrait {
-  max-width: 360px;
-}
-
 .blog-video .blog-video__frame {
   position: relative;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: 0.75rem;
   background: #000;
-}
-
-.blog-video--portrait .blog-video__frame {
-  aspect-ratio: 9 / 16;
 }
 
 .blog-video .blog-video__frame > a,
@@ -172,6 +164,10 @@ figure.blog-video--portrait {
   border-radius: 0;
   object-fit: cover;
   content-visibility: visible;
+}
+
+.blog-video--pillarbox .blog-video__frame img {
+  object-fit: contain;
 }
 
 .blog-video .blog-video__icon {

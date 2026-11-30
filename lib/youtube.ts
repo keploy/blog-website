@@ -173,22 +173,26 @@ export function fallbackVideo(embed: EmbedMatch): PostVideo {
   };
 }
 
-/** Click-to-load player: a poster and a real watch link; post-body swaps in the iframe on click. */
+/**
+ * Click-to-load player: a poster and a real watch link; post-body swaps in the iframe on click.
+ * The frame is always 16:9. A portrait source (Shorts) shows its poster whole on black, the same
+ * pillarbox the YouTube player draws after the click, instead of a cropped poster or a 9:16 frame.
+ */
 export function renderVideoFacade(video: PostVideo, options: { caption?: string; params?: string } = {}): string {
   const label = escapeHtml(video.title || "YouTube video");
-  const portrait = video.orientation === "portrait";
+  const pillarbox = video.orientation === "portrait";
   const params = new URLSearchParams(options.params || "");
   const watch = new URLSearchParams({ v: video.youtubeId });
   if (params.get("list")) watch.set("list", params.get("list")!);
   if (params.get("list") && params.get("index")) watch.set("index", params.get("index")!);
   if (params.get("start")) watch.set("t", `${params.get("start")}s`);
   return (
-    `<figure class="blog-video${portrait ? " blog-video--portrait" : ""}" data-testid="blog-video">` +
+    `<figure class="blog-video${pillarbox ? " blog-video--pillarbox" : ""}" data-testid="blog-video">` +
     `<div class="blog-video__frame">` +
     `<a class="blog-video__play" href="${escapeHtml(`https://www.youtube.com/watch?${watch}`)}" ` +
     `data-video-id="${video.youtubeId}"${options.params ? ` data-video-params="${escapeHtml(options.params)}"` : ""} ` +
     `data-video-title="${label}" aria-label="Play video: ${label}">` +
-    `<img src="${escapeHtml(video.thumbnailUrl)}" alt="" width="${portrait ? 720 : 1280}" height="${portrait ? 1280 : 720}" loading="lazy" decoding="async">` +
+    `<img src="${escapeHtml(video.thumbnailUrl)}" alt="" width="1280" height="720" loading="lazy" decoding="async">` +
     `<span class="blog-video__icon" aria-hidden="true"></span>` +
     `</a></div>` +
     (options.caption ? `<figcaption>${options.caption}</figcaption>` : "") +
@@ -218,6 +222,7 @@ const remember = (id: string, video: PostVideo, fetchedAt: number) => {
   while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
 };
 let warnedNoKey = false;
+const warnedPortrait = new Set<string>();
 let apiPausedUntil = 0;
 
 const firstParagraph = (text: string) => {
@@ -281,6 +286,14 @@ export async function getPostVideos(
   }
   // A stale entry beats no entry: if the refresh failed, keep the last good metadata.
   const videos = embeds.map((e) => cache.get(e.youtubeId)?.video || fallbackVideo(e));
+  embeds.forEach((e, i) => {
+    if ((e.orientation || videos[i].orientation) !== "portrait" || warnedPortrait.has(e.youtubeId)) return;
+    warnedPortrait.add(e.youtubeId);
+    console.warn(
+      `[youtube] ${e.youtubeId} is a vertical (9:16) video; it plays in the 16:9 player with black bars. ` +
+        "Embed a 16:9 version for a full-width player."
+    );
+  });
   return { videos, retrySoon: lookupFailed && videos.some((v) => !v.uploadDate) };
 }
 
