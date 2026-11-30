@@ -13,7 +13,7 @@ import type { ContentModalConfig } from "../config/content-modals";
 import { injectInlineMarkers } from "../lib/content-modals";
 import type { BlogVideo as BlogVideoData } from "../config/blog-videos";
 import BlogVideo from "./BlogVideo";
-import { findVideoSplit } from "../lib/blog-video";
+import { findVideoSplit, type VideoSplitState } from "../lib/blog-video";
 
 /* ── Heavy components: lazy-loaded to reduce initial JS bundle ── */
 // SSR stays on, so modal copy is still in the HTML; the chunk only loads on posts that have modals.
@@ -488,7 +488,7 @@ export default function PostBody({
     };
 
     // A post with fewer than two top-level <h2>s gets the video after the content.
-    let videoSplitState = { seen: 0, depth: 0 };
+    let videoSplitState: VideoSplitState = { seen: 0, stack: [] };
     let videoInjected = false;
     const processWithVideo = (html: string, key: number, isContinuation = false): ReactNode => {
       if (video && !videoInjected) {
@@ -499,7 +499,7 @@ export default function PostBody({
             .map((c) => buildPromoSplitRegex(c.afterText)),
         ];
         const split = findVideoSplit(html, videoSplitState, pendingAnchors);
-        videoSplitState = { seen: split.seen, depth: split.depth };
+        videoSplitState = { seen: split.seen, stack: split.stack };
         if (split.index !== null) {
           videoInjected = true;
           // The after part opens with an <h2>; continuation keeps its divider (.content h2:first-child drops it).
