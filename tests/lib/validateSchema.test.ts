@@ -163,3 +163,23 @@ test("a representative valid post payload produces zero findings", () => {
   ]);
   assert.deepEqual(findings, []);
 });
+
+test("VideoObject missing a Google-required field is an error", () => {
+  for (const field of ["name", "thumbnailUrl", "uploadDate"]) {
+    const node: Record<string, unknown> = {
+      "@context": "https://schema.org",
+      "@type": "VideoObject",
+      name: "X",
+      thumbnailUrl: "https://i.ytimg.com/vi/x/hqdefault.jpg",
+      uploadDate: "2026-01-01T00:00:00+00:00",
+    };
+    delete node[field];
+    const findings = lintBlocks([block(node)]);
+    assert.ok(
+      findings.some(
+        (f) => f.rule === "videoobject-missing-required-field" && f.severity === "error" && f.message.includes(field),
+      ),
+      field,
+    );
+  }
+});
