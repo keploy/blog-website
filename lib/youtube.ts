@@ -22,6 +22,8 @@ export interface EmbedMatch {
   caption?: string;
   /** Player parameters from the embed (start, end, list, loop…), serialised for the iframe src. */
   params?: string;
+  /** WordPress alignment class on the embed block (alignwide, aligncenter…). */
+  align?: string;
 }
 
 const NOT_VIDEO_IDS = new Set(["videoseries", "live_stream"]);
@@ -77,8 +79,8 @@ export const escapeHtml = (s: string) =>
 /** `start=90`, `t=90`, `t=90s` or `t=1h2m3s` from a YouTube URL. */
 function parseStart(url: string): number | undefined {
   const q = decode(url);
-  const start = q.match(/[?&#]start=(\d+)/)?.[1];
-  if (start) return Number(start) || undefined;
+  const start = Number(q.match(/[?&#]start=(\d+)/)?.[1]);
+  if (start) return start;
   const t = q.match(/[?&#]t=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?(?=&|#|$)/);
   if (!t) return undefined;
   const seconds = Number(t[1] || 0) * 3600 + Number(t[2] || 0) * 60 + Number(t[3] || 0);
@@ -134,6 +136,7 @@ function parseEmbed(markup: string): EmbedMatch | null {
       title: iframe ? attr(iframe, "title") : undefined,
       caption: caption || undefined,
       params: playerParams(url),
+      align: classes.match(/\s(align(?:wide|full|center|left|right))\s/)?.[1],
     };
   }
   const iframe = markup.match(/<iframe\b[^>]*>/i)?.[0] || "";
@@ -179,8 +182,23 @@ function replaceIframeMarkup(markup: string, onEmbed: OnEmbed): string {
   }
   const embed = parseEmbed(markup);
   if (!embed) return markup;
-  // A wrapper <div> replaced whole hands its id to the player, so anchor links still land.
-  return /^<div\b/i.test(markup) ? withId(onEmbed(embed), attr(markup.match(/^<div\b[^>]*>/i)![0], "id")) : onEmbed(embed);
+  if (!/^<div\b/i.test(markup)) return onEmbed(embed);
+  const open = markup.match(/^<div\b[^>]*>/i)![0];
+  // A structural div (a Columns column…) keeps its own layout: convert only the iframe inside it.
+  if (!isResponsiveWrapper(open)) return markup.replace(new RegExp(IFRAME, "i"), () => onEmbed(embed));
+  // A responsive wrapper replaced whole hands its id to the player, so anchor links still land.
+  return withId(onEmbed(embed), attr(open, "id"));
+}
+
+/** The classic "fluid video" wrapper: height 0 with a padding ratio, or a video/embed class. */
+function isResponsiveWrapper(divOpenTag: string): boolean {
+  const style = attr(divOpenTag, "style") || "";
+  const cls = attr(divOpenTag, "class") || "";
+  return (
+    /padding-(?:bottom|top)\s*:\s*[\d.]+%/i.test(style) ||
+    /(?:^|;)\s*height\s*:\s*0(?:px)?\s*(?:;|$)/i.test(style) ||
+    /(?:^|[\s_-])(?:video|embed|responsive|iframe|youtube)/i.test(cls)
+  );
 }
 
 /** `&nbsp;` and `<br>` alone would leave an empty paragraph behind. */
@@ -213,7 +231,7 @@ export function fallbackVideo(embed: EmbedMatch): PostVideo {
  * The frame is always 16:9. A portrait source (Shorts) shows its poster whole on black, the same
  * pillarbox the YouTube player draws after the click, instead of a cropped poster or a 9:16 frame.
  */
-export function renderVideoFacade(video: PostVideo, options: { caption?: string; params?: string } = {}): string {
+export function renderVideoFacade(video: PostVideo, options: { caption?: string; params?: string; align?: string } = {}): string {
   const label = escapeHtml(video.title || "YouTube video");
   const pillarbox = video.orientation === "portrait";
   const params = new URLSearchParams(options.params || "");
@@ -222,7 +240,7 @@ export function renderVideoFacade(video: PostVideo, options: { caption?: string;
   if (params.get("list") && params.get("index")) watch.set("index", params.get("index")!);
   if (params.get("start")) watch.set("t", `${params.get("start")}s`);
   return (
-    `<figure class="blog-video${pillarbox ? " blog-video--pillarbox" : ""}" data-testid="blog-video">` +
+    `<figure class="blog-video${pillarbox ? " blog-video--pillarbox" : ""}${options.align ? ` ${options.align}` : ""}" data-testid="blog-video">` +
     `<div class="blog-video__frame">` +
     `<a class="blog-video__play" href="${escapeHtml(`https://www.youtube.com/watch?${watch}`)}" ` +
     `data-video-id="${video.youtubeId}"${options.params ? ` data-video-params="${escapeHtml(options.params)}"` : ""} ` +
@@ -242,7 +260,7 @@ export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string 
     const video = byId.get(embed.youtubeId) || fallbackVideo(embed);
     // The WordPress block's aspect is what the writer chose; the API's is the fallback.
     const orientation = embed.orientation || video.orientation;
-    return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, params: embed.params });
+    return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, params: embed.params, align: embed.align });
   });
 }
 

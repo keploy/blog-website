@@ -407,7 +407,7 @@ export const getStaticProps: GetStaticProps = async ({
     // this request twice in total instead of twice per post.
     const authorDetails = await getReviewAuthors();
 
-    const { videos, retrySoon } = await getPostVideos(data.post?.content);
+    const { videos, retrySoon } = await getPostVideos(data.post?.content, { modified: data.post?.modified });
     return {
       props: {
         preview,
