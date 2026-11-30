@@ -244,12 +244,16 @@ export default function PostBody({
     if (!postBodyEl) return;
     const handlePlay = (e: MouseEvent) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[data-video-id]") : null;
-      if (!link) return;
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a.blog-video__play[data-video-id]") : null;
+      const videoId = link?.dataset.videoId;
+      if (!link || !videoId || !/^[\w-]{11}$/.test(videoId)) return;
       e.preventDefault();
+      const params = new URLSearchParams(link.dataset.videoParams || "");
+      params.set("autoplay", "1");
+      params.set("playsinline", "1");
+      if (!params.has("rel")) params.set("rel", "0");
       const iframe = document.createElement("iframe");
-      const start = link.dataset.videoStart ? `&start=${link.dataset.videoStart}` : "";
-      iframe.src = `https://www.youtube-nocookie.com/embed/${link.dataset.videoId}?autoplay=1&playsinline=1&rel=0${start}`;
+      iframe.src = `https://www.youtube-nocookie.com/embed/${videoId}?${params}`;
       iframe.title = link.dataset.videoTitle || "YouTube video";
       iframe.allow = "accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture";
       iframe.allowFullscreen = true;
