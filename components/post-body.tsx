@@ -11,7 +11,7 @@ import KeywordTooltipLayer from "./KeywordTooltipLayer";
 import { getTooltipsForSlug } from "../config/keyword-tooltips";
 import type { ContentModalConfig } from "../config/content-modals";
 import { injectInlineMarkers } from "../lib/content-modals";
-import type { BlogVideoConfig } from "../config/blog-videos";
+import type { BlogVideo as BlogVideoData } from "../config/blog-videos";
 import BlogVideo from "./BlogVideo";
 
 /* ── Heavy components: lazy-loaded to reduce initial JS bundle ── */
@@ -64,7 +64,7 @@ export default function PostBody({
   categories?: Post["categories"];
   /** Resolved in getStaticProps so modal copy never ships in the client bundle. */
   contentModals?: ContentModalConfig[];
-  video?: BlogVideoConfig | null;
+  video?: BlogVideoData | null;
 }) {
   const [tocItems, setTocItems] = useState([]);
   const [copySuccessList, setCopySuccessList] = useState([]);

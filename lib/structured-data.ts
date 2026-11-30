@@ -1,7 +1,7 @@
 import { sanitizeAuthorSlug } from "../utils/sanitizeAuthorSlug";
 import { AUTHOR_AVATAR_PLACEHOLDER } from "./constants";
 import { decodeEntities } from "../utils/seo";
-import { BlogVideoConfig, getBlogVideoThumbnail } from "../config/blog-videos";
+import type { BlogVideo } from "../config/blog-videos";
 
 // Match the placeholder by filename (e.g. "/author.webp") rather than its full
 // basePath'd or S3 path, so a basePath-less "/images/author.webp" is also
@@ -603,14 +603,14 @@ export const getBlogPostingSchema = ({
  * config, so nothing is guessed. No contentUrl: that must be the media file
  * itself, and YouTube only gives us the player, so embedUrl carries it.
  */
-export const getVideoObjectSchema = (video: BlogVideoConfig, url: string) => {
+export const getVideoObjectSchema = (video: BlogVideo, url: string) => {
   const schema: Record<string, unknown> = {
     "@context": SCHEMA_CONTEXT,
     "@type": "VideoObject",
     "@id": `${url}#video`,
     name: video.title,
     description: video.description,
-    thumbnailUrl: getBlogVideoThumbnail(video),
+    thumbnailUrl: video.thumbnailUrl,
     uploadDate: video.uploadDate,
     duration: video.duration,
     embedUrl: `https://www.youtube.com/embed/${video.youtubeId}`,

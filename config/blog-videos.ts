@@ -16,12 +16,16 @@ export interface BlogVideoConfig {
   transcript?: string;
 }
 
+export type BlogVideo = BlogVideoConfig & { thumbnailUrl: string };
+
 export const blogVideos: BlogVideoConfig[] = [];
 
-export function getBlogVideoForSlug(slug: string): BlogVideoConfig | null {
-  return blogVideos.find((v) => v.blogSlug === slug) ?? null;
-}
-
-export function getBlogVideoThumbnail(video: BlogVideoConfig): string {
-  return video.thumbnailUrl || `https://i.ytimg.com/vi/${video.youtubeId}/hqdefault.jpg`;
+/** Server-only: call from getStaticProps so the config never ships in the client bundle. */
+export function getBlogVideoForSlug(slug: string): BlogVideo | null {
+  const video = blogVideos.find((v) => v.blogSlug === slug);
+  if (!video) return null;
+  return {
+    ...video,
+    thumbnailUrl: video.thumbnailUrl || `https://i.ytimg.com/vi/${video.youtubeId}/hqdefault.jpg`,
+  };
 }

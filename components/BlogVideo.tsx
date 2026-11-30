@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { BlogVideoConfig, getBlogVideoThumbnail } from "../config/blog-videos";
+import type { BlogVideo as BlogVideoData } from "../config/blog-videos";
 
 // Poster + link until clicked: no YouTube iframe or player script loads with the page.
-export default function BlogVideo({ video }: { video: BlogVideoConfig }) {
+export default function BlogVideo({ video }: { video: BlogVideoData }) {
   const [playing, setPlaying] = useState(false);
   const portrait = video.orientation === "portrait";
   const embedUrl = `https://www.youtube-nocookie.com/embed/${video.youtubeId}?autoplay=1&playsinline=1&rel=0`;
@@ -37,7 +37,7 @@ export default function BlogVideo({ video }: { video: BlogVideoConfig }) {
             className="group absolute inset-0 block"
           >
             <img
-              src={getBlogVideoThumbnail(video)}
+              src={video.thumbnailUrl}
               alt=""
               width={480}
               height={360}
