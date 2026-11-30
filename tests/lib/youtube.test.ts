@@ -1,0 +1,178 @@
+/**
+ * Unit tests for YouTube embeds in WordPress posts (lib/youtube.ts) and their
+ * VideoObject schema.
+ *
+ * Run via: `npm run test:unit`
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  findYouTubeEmbeds,
+  getPostVideos,
+  hasVideoSchemaFields,
+  renderVideoFacade,
+  replaceYouTubeEmbeds,
+  type PostVideo,
+} from "../../lib/youtube";
+import { getBlogPostingSchema, getVideoObjectSchema } from "../../lib/structured-data";
+import { lintBlocks } from "../../scripts/validate-schema";
+
+const URL_ = "https://keploy.io/blog/community/x";
+
+const block = (id: string, aspect = "16-9", caption = "") =>
+  `<figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-${aspect} wp-has-aspect-ratio">` +
+  `<div class="wp-block-embed__wrapper"><iframe loading="lazy" title="Video &amp; title" width="500" height="281" ` +
+  `src="https://www.youtube.com/embed/${id}?feature=oembed" frameborder="0" allowfullscreen></iframe></div>` +
+  (caption ? `<figcaption class="wp-element-caption">${caption}</figcaption>` : "") +
+  `</figure>`;
+
+const apiVideo = (overrides: Partial<PostVideo> = {}): PostVideo => ({
+  youtubeId: "nUbQKVZ8Cuc",
+  title: "Integration Testing Tools 2026",
+  description: "Which tools make you write tests.",
+  uploadDate: "2026-11-28T10:00:00Z",
+  duration: "PT58S",
+  thumbnailUrl: "https://i.ytimg.com/vi/nUbQKVZ8Cuc/maxresdefault.jpg",
+  orientation: "portrait",
+  ...overrides,
+});
+
+test("finds WordPress embed blocks, unresolved embed URLs and raw iframes, in order", () => {
+  const html =
+    "<p>intro</p>" +
+    block("nUbQKVZ8Cuc", "9-16") +
+    `<figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube"><div class="wp-block-embed__wrapper">\nhttps://www.youtube.com/watch?v=W6kh-TCUQH0&amp;t=10\n</div></figure>` +
+    `<iframe width="640" height="360" src="https://www.youtube-nocookie.com/embed/abcDEF12345" title="Raw"></iframe>` +
+    block("nUbQKVZ8Cuc");
+  const embeds = findYouTubeEmbeds(html);
+  assert.deepEqual(embeds.map((e) => e.youtubeId), ["nUbQKVZ8Cuc", "W6kh-TCUQH0", "abcDEF12345"]);
+  assert.equal(embeds[0].orientation, "portrait");
+  assert.equal(embeds[0].title, "Video &amp; title");
+  assert.equal(embeds[2].orientation, "landscape");
+});
+
+test("ignores plain YouTube links, other providers, playlists and non-YouTube iframes", () => {
+  const html =
+    `<p>See <a href="https://www.youtube.com/watch?v=W6kh-TCUQH0">this video</a>.</p>` +
+    `<figure class="wp-block-embed is-provider-twitter"><div class="wp-block-embed__wrapper">https://x.com/a/status/1</div></figure>` +
+    `<iframe src="https://www.youtube.com/embed/videoseries?list=PL123"></iframe>` +
+    `<iframe src="https://player.vimeo.com/video/123"></iframe>` +
+    `<figure class="wp-block-image"><img src="/a.png" alt=""></figure>`;
+  assert.deepEqual(findYouTubeEmbeds(html), []);
+  assert.equal(replaceYouTubeEmbeds(html, []), html);
+});
+
+test("replaces each embed with a poster and watch link, no iframe, keeping the writer's caption", () => {
+  const html = `<p>a</p>${block("nUbQKVZ8Cuc", "9-16", "Watch <em>this</em>")}<p>b</p>`;
+  const out = replaceYouTubeEmbeds(html, [apiVideo()]);
+  assert.ok(!/<iframe/i.test(out));
+  assert.ok(!out.includes("youtube.com/embed"));
+  assert.match(out, /^<p>a<\/p><figure class="blog-video blog-video--portrait" data-testid="blog-video">/);
+  assert.match(out, /<a class="blog-video__play" href="https:\/\/www\.youtube\.com\/watch\?v=nUbQKVZ8Cuc" data-video-id="nUbQKVZ8Cuc"/);
+  assert.match(out, /<img src="https:\/\/i\.ytimg\.com\/vi\/nUbQKVZ8Cuc\/maxresdefault\.jpg"[^>]*loading="lazy"/);
+  assert.match(out, /<figcaption>Watch <em>this<\/em><\/figcaption><\/figure><p>b<\/p>$/);
+});
+
+test("without API data the player still renders from the embed markup", () => {
+  const out = replaceYouTubeEmbeds(block("W6kh-TCUQH0"), []);
+  assert.match(out, /hqdefault\.jpg/);
+  assert.match(out, /aria-label="Play video: Video &amp; title"/);
+  assert.match(out, /<figcaption>Video &amp; title<\/figcaption>/);
+});
+
+test("titles are HTML-escaped in the player markup", () => {
+  const out = renderVideoFacade(apiVideo({ title: `"><script>alert(1)</script>` }));
+  assert.ok(!out.includes("<script>"));
+  assert.match(out, /data-video-title="&quot;&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
+});
+
+test("getPostVideos returns fallbacks without an API key and no schema-ready videos", async () => {
+  const saved = process.env.YOUTUBE_API_KEY;
+  delete process.env.YOUTUBE_API_KEY;
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const videos = await getPostVideos(block("Zz9-_abcdeF", "9-16"));
+    assert.equal(videos.length, 1);
+    assert.equal(videos[0].orientation, "portrait");
+    assert.equal(videos[0].uploadDate, undefined);
+    assert.ok(!hasVideoSchemaFields(videos[0]));
+    assert.deepEqual(await getPostVideos(null), []);
+  } finally {
+    console.warn = warn;
+    if (saved !== undefined) process.env.YOUTUBE_API_KEY = saved;
+  }
+});
+
+test("getPostVideos maps a YouTube Data API response", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  let requested = "";
+  globalThis.fetch = (async (url: string) => {
+    requested = url;
+    return new Response(
+      JSON.stringify({
+        items: [
+          {
+            id: "Ab3-_xyzQ12",
+            snippet: {
+              title: "Short title",
+              description: "First paragraph.\n\nSecond paragraph with links.",
+              publishedAt: "2026-11-28T10:00:00Z",
+              thumbnails: { high: { url: "https://i.ytimg.com/vi/Ab3-_xyzQ12/hqdefault.jpg" }, maxres: { url: "https://i.ytimg.com/vi/Ab3-_xyzQ12/maxresdefault.jpg" } },
+            },
+            contentDetails: { duration: "PT58S" },
+            player: { embedWidth: 405, embedHeight: 720 },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  try {
+    const [v] = await getPostVideos(block("Ab3-_xyzQ12"));
+    assert.match(requested, /part=snippet,contentDetails,player&maxWidth=1280&id=Ab3-_xyzQ12&key=test-key/);
+    assert.deepEqual(v, {
+      youtubeId: "Ab3-_xyzQ12",
+      title: "Short title",
+      description: "First paragraph.",
+      uploadDate: "2026-11-28T10:00:00Z",
+      duration: "PT58S",
+      thumbnailUrl: "https://i.ytimg.com/vi/Ab3-_xyzQ12/maxresdefault.jpg",
+      orientation: "portrait",
+    });
+    assert.ok(hasVideoSchemaFields(v));
+  } finally {
+    globalThis.fetch = saved.fetch;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
+});
+
+test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
+  const first = getVideoObjectSchema(apiVideo(), URL_, 0);
+  assert.equal(first["@id"], `${URL_}#video`);
+  assert.equal(first.uploadDate, "2026-11-28T10:00:00Z");
+  assert.equal(first.duration, "PT58S");
+  assert.equal(first.embedUrl, "https://www.youtube.com/embed/nUbQKVZ8Cuc");
+  assert.ok(!("contentUrl" in first));
+  assert.equal(getVideoObjectSchema(apiVideo(), URL_, 1)["@id"], `${URL_}#video-2`);
+  assert.ok(!("description" in getVideoObjectSchema(apiVideo({ description: undefined }), URL_)));
+});
+
+test("article references one video by @id, or several as an array", () => {
+  const base = { title: "T", url: URL_, datePublished: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(getBlogPostingSchema({ ...base, videoCount: 1 }).video, { "@id": `${URL_}#video` });
+  assert.deepEqual(getBlogPostingSchema({ ...base, videoCount: 2 }).video, [{ "@id": `${URL_}#video` }, { "@id": `${URL_}#video-2` }]);
+  assert.ok(!("video" in getBlogPostingSchema(base)));
+});
+
+test("article + VideoObjects lint clean together", () => {
+  const blocks = [
+    getBlogPostingSchema({ title: "T", url: URL_, datePublished: "2026-01-01T00:00:00Z", videoCount: 2 }),
+    getVideoObjectSchema(apiVideo(), URL_, 0),
+    getVideoObjectSchema(apiVideo({ youtubeId: "W6kh-TCUQH0", orientation: "landscape" }), URL_, 1),
+  ].map((s) => JSON.stringify(s));
+  assert.deepEqual(lintBlocks(blocks), []);
+});
