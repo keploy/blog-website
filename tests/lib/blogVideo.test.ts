@@ -91,12 +91,19 @@ test("open-container depth carries across chunks", () => {
 });
 
 test("an h2 inside any open container is skipped and not counted", () => {
-  for (const tag of ["div", "section", "details", "blockquote", "figure", "table", "ul", "li", "aside"]) {
+  for (const tag of ["div", "section", "details", "blockquote", "figure", "table", "ul", "li", "aside", "center", "dl", "dd"]) {
     const html = `<h2>One</h2><${tag} class="x"><h2>Boxed</h2></${tag}><h2>Two</h2>`;
     assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>", tag);
   }
   const boxedFirst = "<div class=\"takeaways\"><h2>Key takeaways</h2></div><h2>One</h2><h2>Two</h2>";
   assert.equal(boxedFirst.slice(findVideoSplit(boxedFirst, fresh()).index!), "<h2>Two</h2>");
+});
+
+test("tags inside comments and self-closing containers don't change depth", () => {
+  const html = "<!-- <div class=\"old\"> --><h2>One</h2><div/><h2>Two</h2>";
+  assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>");
+  const commentedH2 = "<h2>One</h2><!-- <h2>Hidden</h2> --><h2>Two</h2>";
+  assert.equal(commentedH2.slice(findVideoSplit(commentedH2, fresh()).index!), "<h2>Two</h2>");
 });
 
 test("no split with fewer than two h2s, and look-alike tags are ignored", () => {
