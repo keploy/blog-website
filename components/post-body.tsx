@@ -396,6 +396,8 @@ export default function PostBody({
     // If a promoId's anchor text never matches (e.g. the CMS copy changed), it would
     // otherwise silently vanish from the page — appendMissedPromos below covers that case.
     const promoIdInjected = new Set<string>();
+    // Config indexes already rendered, so a chunk split (code block or video) never repeats one.
+    const promoIndexInjected = new Set<number>();
     const buildPromoSplitRegex = (afterText: string): RegExp => {
       const escaped = afterText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       return new RegExp(`(${escaped}[\\s\\S]*?<\\/(?:p|blockquote|li|div|h[1-6])>)`, "i");
@@ -404,10 +406,12 @@ export default function PostBody({
       if (!html.trim()) return null;
       const contentClass = isContinuation ? `${styles.content} ${styles.contentAfterPromo}` : styles.content;
       for (let i = fromIndex; i < inlinePromoConfigs.length; i++) {
+        if (promoIndexInjected.has(i)) continue;
         const config = inlinePromoConfigs[i];
         const splitRegex = buildPromoSplitRegex(config.afterText);
         const parts = html.split(splitRegex);
         if (parts.length > 1) {
+          promoIndexInjected.add(i);
           promoIdInjected.add(config.promoId);
           const beforeAndBlock = injectInline(parts[0] + (parts[1] || ""));
           const after = parts.slice(2).join("");
@@ -568,7 +572,8 @@ export default function PostBody({
         // Only set if the promo lands at the tail of this chunk (no remaining content
         // after the match) — if there is content after, applyPromos handles it recursively
         // within the same chunk and the next chunk is not a continuation.
-        nextIsContinuation = inlinePromoConfigs.some(config => {
+        nextIsContinuation = inlinePromoConfigs.some((config, i) => {
+          if (promoIndexInjected.has(i)) return false;
           const splitRegex = buildPromoSplitRegex(config.afterText);
           const parts = part.split(splitRegex);
           return parts.length > 1 && !parts.slice(2).join("").trim();
