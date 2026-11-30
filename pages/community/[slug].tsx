@@ -43,7 +43,7 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
-import { getBlogVideoForSlug } from "../../config/blog-videos";
+import { getPostVideos, hasVideoSchemaFields } from "../../lib/youtube";
 
 // Apply all HTML transformations in one synchronous pass so the
 // transformed content is available at render time (SSR-friendly) and
@@ -67,7 +67,7 @@ const transformPostContent = (content: string, ppmaAuthorName: string) => {
     );
 };
 
-export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, video }) {
+export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, videos }) {
   const router = useRouter();
   const { slug } = router.query;
   const morePosts = posts?.edges;
@@ -179,6 +179,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     [post?.content],
   );
   const tooltipTerms = post?.slug ? getTooltipsForSlug(post.slug) : [];
+  const schemaVideos = (videos || []).filter(hasVideoSchemaFields);
   const structuredData = [];
   if (post?.slug) {
     structuredData.push(
@@ -220,7 +221,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
         reviewerName: reviewAuthorName || undefined,
         reviewerImage: reviewAuthorImageUrl || undefined,
         reviewerDescription: reviewAuthorDescription || undefined,
-        hasVideo: Boolean(video),
+        videoCount: schemaVideos.length,
       }),
     );
     const howTo = getHowToSchema(post, postUrl, safeTitle, safeDescription);
@@ -234,9 +235,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     if (faqs.length) {
       structuredData.push(getFAQPageSchema(faqs, postUrl));
     }
-    if (video) {
-      structuredData.push(getVideoObjectSchema(video, postUrl));
-    }
+    schemaVideos.forEach((v, i) => structuredData.push(getVideoObjectSchema(v, postUrl, i)));
     for (const language of codeLanguages) {
       structuredData.push(
         getSoftwareSourceCodeSchema({ language, url: postUrl, name: `${safeTitle} — ${language} example` }),
@@ -319,7 +318,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
               }
               slug={slug}
               contentModals={contentModals}
-              video={video}
+              videos={videos}
               categories={post?.categories}
             />
           </div>
@@ -414,7 +413,7 @@ export const getStaticProps: GetStaticProps = async ({
         posts: moreStories?.communityMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slug),
-        video: getBlogVideoForSlug(data.post?.slug || slug),
+        videos: await getPostVideos(data.post?.content),
       },
       revalidate: REVALIDATE_CONTENT,
     };
