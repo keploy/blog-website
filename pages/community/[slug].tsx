@@ -30,6 +30,7 @@ import {
   getBreadcrumbListSchema,
   getFAQPageSchema,
   getSoftwareSourceCodeSchema,
+  getVideoObjectSchema,
   getDefinedTermSetSchema,
   SITE_URL,
 } from "../../lib/structured-data";
@@ -42,6 +43,7 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
+import { getBlogVideoForSlug } from "../../config/blog-videos";
 
 // Apply all HTML transformations in one synchronous pass so the
 // transformed content is available at render time (SSR-friendly) and
@@ -65,7 +67,7 @@ const transformPostContent = (content: string, ppmaAuthorName: string) => {
     );
 };
 
-export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals }) {
+export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, video }) {
   const router = useRouter();
   const { slug } = router.query;
   const morePosts = posts?.edges;
@@ -218,6 +220,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
         reviewerName: reviewAuthorName || undefined,
         reviewerImage: reviewAuthorImageUrl || undefined,
         reviewerDescription: reviewAuthorDescription || undefined,
+        hasVideo: Boolean(video),
       }),
     );
     const howTo = getHowToSchema(post, postUrl, safeTitle, safeDescription);
@@ -230,6 +233,9 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     // flatten code/tables into answers. Linked to the post WebPage via @id.
     if (faqs.length) {
       structuredData.push(getFAQPageSchema(faqs, postUrl));
+    }
+    if (video) {
+      structuredData.push(getVideoObjectSchema(video, postUrl));
     }
     for (const language of codeLanguages) {
       structuredData.push(
@@ -313,6 +319,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
               }
               slug={slug}
               contentModals={contentModals}
+              video={video}
               categories={post?.categories}
             />
           </div>
@@ -407,6 +414,7 @@ export const getStaticProps: GetStaticProps = async ({
         posts: moreStories?.communityMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slug),
+        video: getBlogVideoForSlug(data.post?.slug || slug),
       },
       revalidate: REVALIDATE_CONTENT,
     };
