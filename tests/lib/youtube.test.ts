@@ -83,10 +83,30 @@ test("without API data the player still renders from the embed markup", () => {
 
 test("start times on the embed or pasted URL carry into the watch link and the player", () => {
   const raw = `<iframe width="640" height="360" src="https://www.youtube.com/embed/W6kh-TCUQH0?start=90"></iframe>`;
-  assert.match(replaceYouTubeEmbeds(raw, []), /href="https:\/\/www\.youtube\.com\/watch\?v=W6kh-TCUQH0&amp;t=90s" data-video-id="W6kh-TCUQH0" data-video-start="90"/);
+  assert.match(replaceYouTubeEmbeds(raw, []), /href="https:\/\/www\.youtube\.com\/watch\?v=W6kh-TCUQH0&amp;t=90s" data-video-id="W6kh-TCUQH0" data-video-params="start=90"/);
   const unresolved = `<figure class="wp-block-embed is-provider-youtube"><div class="wp-block-embed__wrapper">https://youtu.be/W6kh-TCUQH0?t=1m5s</div></figure>`;
-  assert.match(replaceYouTubeEmbeds(unresolved, []), /data-video-start="65"/);
-  assert.ok(!replaceYouTubeEmbeds(block("W6kh-TCUQH0"), []).includes("data-video-start"));
+  assert.match(replaceYouTubeEmbeds(unresolved, []), /data-video-params="start=65"/);
+  const fragment = `<figure class="wp-block-embed is-provider-youtube"><div class="wp-block-embed__wrapper">https://youtu.be/W6kh-TCUQH0#t=30</div></figure>`;
+  assert.match(replaceYouTubeEmbeds(fragment, []), /data-video-params="start=30"/);
+  assert.ok(!replaceYouTubeEmbeds(block("W6kh-TCUQH0"), []).includes("data-video-params"));
+});
+
+test("the embed's own player options carry over, minus autoplay and tracking", () => {
+  const raw = `<iframe src="https://www.youtube.com/embed/W6kh-TCUQH0?list=PLabc&amp;end=60&amp;loop=1&amp;autoplay=0&amp;feature=oembed&amp;si=xyz"></iframe>`;
+  const out = replaceYouTubeEmbeds(raw, []);
+  assert.match(out, /data-video-params="list=PLabc&amp;end=60&amp;loop=1"/);
+  assert.match(out, /href="https:\/\/www\.youtube\.com\/watch\?v=W6kh-TCUQH0&amp;list=PLabc"/);
+  const watchUrl = `<figure class="wp-block-embed is-provider-youtube"><div class="wp-block-embed__wrapper">https://www.youtube.com/watch?v=W6kh-TCUQH0&amp;list=PLabc&amp;pp=ygU&amp;t=10</div></figure>`;
+  assert.match(replaceYouTubeEmbeds(watchUrl, []), /data-video-params="list=PLabc&amp;start=10"/);
+});
+
+test("a div or p holding only the iframe is replaced whole", () => {
+  const wrapped = `<p>a</p><div style="position:relative;padding-bottom:56.25%;height:0"><iframe style="position:absolute" src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></div><p>b</p>`;
+  assert.match(replaceYouTubeEmbeds(wrapped, []), /^<p>a<\/p><figure class="blog-video"[\s\S]*<\/figure><p>b<\/p>$/);
+  const para = `<p><iframe width="560" height="315" src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></p>`;
+  assert.match(replaceYouTubeEmbeds(para, []), /^<figure class="blog-video"[\s\S]*<\/figure>$/);
+  const vimeo = `<div class="v"><iframe src="https://player.vimeo.com/video/1"></iframe></div>`;
+  assert.equal(replaceYouTubeEmbeds(vimeo, []), vimeo);
 });
 
 test("the WordPress aspect class wins over the API's orientation", () => {
@@ -205,6 +225,37 @@ test("only Keploy's own channel is credited as creator", () => {
   assert.equal((getVideoObjectSchema(apiVideo({ channelId: "UC6OTg7F4o0WkmNtSoob34lg" }), URL_).creator as any)["@id"], "https://keploy.io/#organization");
   assert.ok(!("creator" in getVideoObjectSchema(apiVideo({ channelId: "UCsomeoneElse000000000a" }), URL_)));
   assert.ok(!("creator" in getVideoObjectSchema(apiVideo(), URL_)));
+});
+
+test("a failed refresh keeps the last good metadata and pauses further lookups", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch, now: Date.now, warn: console.warn };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  console.warn = () => {};
+  let calls = 0;
+  let fail = false;
+  globalThis.fetch = (async () => {
+    calls++;
+    if (fail) throw new Error("timeout");
+    return new Response(JSON.stringify({ items: [{ id: "Stale-ok123", snippet: { title: "T", publishedAt: "2026-01-01T00:00:00Z", thumbnails: {} } }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const html = block("Stale-ok123");
+    assert.ok(hasVideoSchemaFields((await getPostVideos(html))[0]));
+    const later = Date.now() + 2 * 86400 * 1000;
+    Date.now = () => later;
+    fail = true;
+    const [stale] = await getPostVideos(html);
+    assert.equal(stale.uploadDate, "2026-01-01T00:00:00Z", "stale entry used after a failed refresh");
+    const before = calls;
+    await getPostVideos(block("Paused-0001"));
+    assert.equal(calls, before, "no request while lookups are paused");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    Date.now = saved.now;
+    console.warn = saved.warn;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
 });
 
 test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
