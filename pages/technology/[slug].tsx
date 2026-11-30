@@ -391,7 +391,7 @@ export const getStaticProps: GetStaticProps = async ({
       };
     }
 
-    const { videos, retrySoon } = await getPostVideos(data.post?.content);
+    const { videos, retrySoon } = await getPostVideos(data.post?.content, { modified: data.post?.modified });
     return {
       props: {
         preview,

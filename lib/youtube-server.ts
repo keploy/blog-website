@@ -21,6 +21,10 @@ let warnedNoKey = false;
 const warnedPortrait = new Set<string>();
 const warnedNotFound = new Set<string>();
 let apiPausedUntil = 0;
+const warnedMalformed = new Set<string>();
+const inFlight = new Map<string, Promise<boolean>>();
+// Window after a post change in which a video the API doesn't return gets an early retry.
+const RECENT_POST_MS = 48 * 60 * 60 * 1000;
 
 const firstParagraph = (text: string) => {
   const p = text.split(/\n\s*\n/)[0].trim();
@@ -34,9 +38,14 @@ const firstParagraph = (text: string) => {
  * YouTube Data API so VideoObject gets a real uploadDate and duration. Without
  * YOUTUBE_API_KEY, or if the call fails, videos keep only what the embed markup
  * gives (no uploadDate), so the player renders but no VideoObject is emitted.
+ *
+ * `retrySoon` asks the page for an early revalidate: after a failed lookup, or
+ * when the API didn't return a video and the post changed in the last 48h (a
+ * scheduled video going live with the post). A long-dead embed doesn't keep it.
  */
 export async function getPostVideos(
-  html: string | undefined | null
+  html: string | undefined | null,
+  options: { modified?: string | null } = {}
 ): Promise<{ videos: PostVideo[]; retrySoon: boolean }> {
   const embeds = html ? findYouTubeEmbeds(html) : [];
   if (!embeds.length) return { videos: [], retrySoon: false };
@@ -49,35 +58,15 @@ export async function getPostVideos(
   const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
   let lookupFailed = Boolean(key && missing.length && now < apiPausedUntil);
   if (key && missing.length && now >= apiPausedUntil) {
-    for (let i = 0; i < missing.length; i += 50) {
-      const batch = missing.slice(i, i + 50);
-      try {
-        const url =
-          `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,player&maxWidth=1280` +
-          `&id=${batch.join(",")}&key=${encodeURIComponent(key)}`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const listed = new Set<string>();
-        for (const item of data.items || []) {
-          listed.add(item?.id);
-          try {
-            remember(item.id, fromApi(item), now);
-          } catch {
-            // A malformed item keeps its previous entry; it shouldn't block the rest.
-          }
-        }
-        // Not returned by a successful call: deleted or private. Stop describing it, and don't
-        // spend quota asking again until the entry expires.
-        for (const id of batch) if (!listed.has(id)) remember(id, null, now);
-      } catch (error) {
-        lookupFailed = true;
-        // Back off so an outage or exhausted quota costs one request and one warning, not one per post.
-        apiPausedUntil = Date.now() + API_PAUSE_MS;
-        console.warn("[youtube] metadata lookup failed; pausing lookups for 10 minutes:", String(error));
-        break;
-      }
+    // Posts rendered in parallel (next build) share one request per video instead of each asking.
+    const shared = missing.filter((id) => inFlight.has(id)).map((id) => inFlight.get(id)!);
+    const toFetch = missing.filter((id) => !inFlight.has(id));
+    if (toFetch.length) {
+      const run = fetchVideos(toFetch, key, now);
+      toFetch.forEach((id) => inFlight.set(id, run));
+      shared.push(run.finally(() => toFetch.forEach((id) => inFlight.delete(id))));
     }
+    lookupFailed = (await Promise.all(shared)).some(Boolean);
   } else if (!key && !warnedNoKey) {
     warnedNoKey = true;
     console.warn("[youtube] YOUTUBE_API_KEY is not set; rendering players without VideoObject.");
@@ -98,7 +87,52 @@ export async function getPostVideos(
     warnedNotFound.add(id);
     console.warn(`[youtube] ${id} wasn't returned by the YouTube API (private, scheduled or deleted); its player renders without VideoObject.`);
   }
-  return { videos, retrySoon: notReturned.length > 0 || (lookupFailed && videos.some((v) => !v.uploadDate)) };
+  const modifiedAt = options.modified ? Date.parse(options.modified) : NaN;
+  const recentlyChanged = !Number.isNaN(modifiedAt) && now - modifiedAt < RECENT_POST_MS;
+  return {
+    videos,
+    retrySoon: (lookupFailed && videos.some((v) => !v.uploadDate)) || (notReturned.length > 0 && recentlyChanged),
+  };
+}
+
+/** One videos.list round for `ids`, in batches of 50. Resolves true when any part failed. */
+async function fetchVideos(ids: string[], key: string, now: number): Promise<boolean> {
+  let failed = false;
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    try {
+      const url =
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,player&maxWidth=1280` +
+        `&id=${batch.join(",")}&key=${encodeURIComponent(key)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const listed = new Set<string>();
+      for (const item of data.items || []) {
+        listed.add(item?.id);
+        try {
+          remember(item.id, fromApi(item), now);
+        } catch {
+          // Unreadable item: keep any previous entry and count it as a failed lookup (early retry).
+          failed = true;
+          if (!warnedMalformed.has(item?.id)) {
+            warnedMalformed.add(item?.id);
+            console.warn(`[youtube] couldn't read the API data for ${item?.id}; rendering its player without VideoObject.`);
+          }
+        }
+      }
+      // Not returned by a successful call: deleted or private. Stop describing it, and don't
+      // spend quota asking again until the entry expires.
+      for (const id of batch) if (!listed.has(id)) remember(id, null, now);
+    } catch (error) {
+      failed = true;
+      // Back off so an outage or exhausted quota costs one request and one warning, not one per post.
+      apiPausedUntil = Date.now() + API_PAUSE_MS;
+      console.warn("[youtube] metadata lookup failed; pausing lookups for 10 minutes:", String(error));
+      break;
+    }
+  }
+  return failed;
 }
 
 function fromApi(item: any): PostVideo {
