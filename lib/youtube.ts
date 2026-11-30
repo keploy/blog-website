@@ -42,8 +42,17 @@ const IFRAME_SOURCE =
   "|" + IFRAME;
 const IFRAME_REGEX = new RegExp(IFRAME_SOURCE, "gi");
 // A <figure> (WordPress embed block, or any figure that may hold an iframe), or the above.
-// <noscript> fallbacks (lazy-load plugins) are matched only so they can be left untouched.
-const EMBED_REGEX = new RegExp(String.raw`<noscript\b[^>]*>[\s\S]*?<\/noscript>|<figure\b[^>]*>[\s\S]*?<\/figure>|` + IFRAME_SOURCE, "gi");
+const EMBED_REGEX = new RegExp(String.raw`<figure\b[^>]*>[\s\S]*?<\/figure>|` + IFRAME_SOURCE, "gi");
+// Set aside before converting and restored untouched: <noscript> fallbacks (lazy-load plugins)
+// and code samples, wherever they sit (even inside a paragraph being split).
+const PROTECTED = /<(noscript|pre|code)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
+function withProtectedBlocks(html: string, convert: (masked: string) => string): string {
+  const saved: string[] = [];
+  const masked = html.replace(PROTECTED, (block) => `\u0000${saved.push(block) - 1}\u0000`);
+  // Leaves placeholders it didn't create alone (nested calls run on already-masked text).
+  return convert(masked).replace(/\u0000(\d+)\u0000/g, (m, i) => saved[Number(i)] ?? m);
+}
 const PARAGRAPH_SPLIT = new RegExp(String.raw`^(<p\b[^>]*>)([\s\S]*?)(` + IFRAME + String.raw`)([\s\S]*)<\/p>$`, "i");
 const INLINE_TAG = /<(\/?)(a|abbr|b|cite|code|em|i|label|mark|q|s|small|span|strong|sub|sup|u)\b[^>]*>/gi;
 
@@ -151,7 +160,6 @@ type OnEmbed = (embed: EmbedMatch) => string;
 /** Runs `onEmbed` for every YouTube embed and swaps the markup for its return value. */
 function transformEmbeds(html: string, onEmbed: OnEmbed): string {
   return html.replace(EMBED_REGEX, (markup) => {
-    if (/^<noscript/i.test(markup)) return markup;
     if (/^<figure/i.test(markup)) {
       const embed = parseEmbed(markup);
       if (embed) return onEmbed(embed);
@@ -210,10 +218,12 @@ const withId = (html: string, id: string | undefined) =>
 /** YouTube embeds in post HTML, in order, first occurrence of each id. */
 export function findYouTubeEmbeds(html: string): EmbedMatch[] {
   const byId = new Map<string, EmbedMatch>();
-  transformEmbeds(html, (embed) => {
-    if (!byId.has(embed.youtubeId)) byId.set(embed.youtubeId, embed);
-    return "";
-  });
+  withProtectedBlocks(html, (masked) =>
+    transformEmbeds(masked, (embed) => {
+      if (!byId.has(embed.youtubeId)) byId.set(embed.youtubeId, embed);
+      return "";
+    })
+  );
   return Array.from(byId.values());
 }
 
@@ -256,12 +266,14 @@ export function renderVideoFacade(video: PostVideo, options: { caption?: string;
 /** Replaces every YouTube embed in the post HTML with the click-to-load player. */
 export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string {
   const byId = new Map(videos.map((v) => [v.youtubeId, v]));
-  return transformEmbeds(html, (embed) => {
-    const video = byId.get(embed.youtubeId) || fallbackVideo(embed);
-    // The WordPress block's aspect is what the writer chose; the API's is the fallback.
-    const orientation = embed.orientation || video.orientation;
-    return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, params: embed.params, align: embed.align });
-  });
+  return withProtectedBlocks(html, (masked) =>
+    transformEmbeds(masked, (embed) => {
+      const video = byId.get(embed.youtubeId) || fallbackVideo(embed);
+      // The WordPress block's aspect is what the writer chose; the API's is the fallback.
+      const orientation = embed.orientation || video.orientation;
+      return renderVideoFacade({ ...video, orientation }, { caption: embed.caption, params: embed.params, align: embed.align });
+    })
+  );
 }
 
 /** True when the video has everything Google requires for a VideoObject. */
