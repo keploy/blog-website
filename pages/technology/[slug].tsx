@@ -391,7 +391,10 @@ export const getStaticProps: GetStaticProps = async ({
       };
     }
 
-    const { videos, retrySoon } = await getPostVideos(data.post?.content, { modified: data.post?.modified });
+    const { videos, retrySoon } = await getPostVideos(data.post?.content, {
+      // modifiedGmt has no offset in WPGraphQL; `modified` is site-local time.
+      modified: data.post?.modifiedGmt ? `${data.post.modifiedGmt}Z` : data.post?.modified,
+    });
     return {
       props: {
         preview,
