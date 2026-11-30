@@ -484,12 +484,12 @@ export default function PostBody({
     };
 
     // A post with fewer than two top-level <h2>s gets the video after the content.
-    let h2Seen = 0;
+    let videoSplitState = { seen: 0, depth: 0 };
     let videoInjected = false;
     const processWithVideo = (html: string, key: number, isContinuation = false): ReactNode => {
       if (video && !videoInjected) {
-        const split = findVideoSplit(html, h2Seen);
-        h2Seen = split.seen;
+        const split = findVideoSplit(html, videoSplitState);
+        videoSplitState = { seen: split.seen, depth: split.depth };
         if (split.index !== null) {
           videoInjected = true;
           return (
