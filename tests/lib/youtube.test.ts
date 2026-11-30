@@ -324,11 +324,14 @@ test("a deleted video loses its metadata and a malformed item doesn't pause look
     const later = base + 2 * 86400 * 1000;
     Date.now = () => later;
     gone = true;
-    const { videos: [deleted], retrySoon } = await getPostVideos(block("Gone-vid001"));
+    const { videos: [deleted], retrySoon } = await getPostVideos(block("Gone-vid001"), { modified: new Date(later - 3600 * 1000).toISOString() });
     assert.equal(deleted.uploadDate, undefined, "a video the API no longer returns gets no VideoObject");
-    assert.equal(retrySoon, true, "not returned might be a scheduled video going live: revalidate early");
-    const { videos } = await getPostVideos(block("Broken-item") + block("Fine-vid001"));
+    assert.equal(retrySoon, true, "a post changed in the last 48h may be waiting on a scheduled video: revalidate early");
+    const old = await getPostVideos(block("Gone-vid001"), { modified: new Date(later - 30 * 86400 * 1000).toISOString() });
+    assert.equal(old.retrySoon, false, "a long-dead embed on an old post doesn't keep revalidating hourly");
+    const { videos, retrySoon: retryMalformed } = await getPostVideos(block("Broken-item") + block("Fine-vid001"));
     assert.equal(videos[0].uploadDate, undefined);
+    assert.equal(retryMalformed, true, "an unreadable item counts as a failed lookup");
     assert.ok(hasVideoSchemaFields(videos[1]), "the good item in the same batch still resolves");
     const before = calls;
     await getPostVideos(block("Next-vid001"));
@@ -439,8 +442,8 @@ test("paragraph and wrapper ids survive the conversion", () => {
   assert.match(first, /<\/figure><p id="demo"> Some text after<\/p>$/);
   const only = replaceYouTubeEmbeds(`<p id="solo"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></p>`, []);
   assert.match(only, /^<figure id="solo" class="blog-video"/);
-  const div = replaceYouTubeEmbeds(`<div id="vid" class="wrap"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></div>`, []);
-  assert.match(div, /^<figure id="vid" class="blog-video"/);
+  const fluid = replaceYouTubeEmbeds(`<div id="vid" class="video-wrap"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></div>`, []);
+  assert.match(fluid, /^<figure id="vid" class="blog-video"/);
 });
 
 test("&nbsp; or <br> beside the iframe doesn't leave an empty paragraph", () => {
@@ -459,6 +462,47 @@ test("noscript fallbacks are left alone and lazy-loaded data-src iframes convert
   const out = replaceYouTubeEmbeds(html, []);
   assert.match(out, /^<figure class="blog-video"[\s\S]*<\/figure><noscript><iframe src="https:\/\/www\.youtube\.com\/embed\/W6kh-TCUQH0"><\/iframe><\/noscript>$/);
   assert.deepEqual(findYouTubeEmbeds(html).map((e) => e.youtubeId), ["W6kh-TCUQH0"]);
+});
+
+test("a structural div keeps its layout; only the iframe inside converts", () => {
+  const html = `<div class="wp-block-column" style="flex-basis:66.66%"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></div>`;
+  assert.match(replaceYouTubeEmbeds(html, []), /^<div class="wp-block-column" style="flex-basis:66\.66%"><figure class="blog-video"[\s\S]*<\/figure><\/div>$/);
+  const padded = `<div style="position:relative;padding-bottom:56.25%;height:0"><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></div>`;
+  assert.match(replaceYouTubeEmbeds(padded, []), /^<figure class="blog-video"[\s\S]*<\/figure>$/);
+});
+
+test("embed block alignment carries over to the player", () => {
+  const html = block("W6kh-TCUQH0").replace('class="wp-block-embed ', 'class="wp-block-embed alignwide ');
+  assert.match(replaceYouTubeEmbeds(html, []), /^<figure class="blog-video alignwide" data-testid="blog-video">/);
+});
+
+test("start=0 doesn't hide a t= offset", () => {
+  const out = replaceYouTubeEmbeds(`<iframe src="https://www.youtube.com/embed/W6kh-TCUQH0?start=0&amp;t=30"></iframe>`, []);
+  assert.match(out, /data-video-params="start=30"/);
+});
+
+test("posts rendered in parallel share one lookup per video", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch, now: Date.now };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  const base = saved.now() + 40 * 86400 * 1000;
+  Date.now = () => base;
+  let calls = 0;
+  globalThis.fetch = (async (url: string) => {
+    calls++;
+    await new Promise((r) => setTimeout(r, 20));
+    const ids = new URL(url).searchParams.get("id")!.split(",");
+    return new Response(JSON.stringify({ items: ids.map((id) => ({ id, snippet: { title: id, publishedAt: "2026-01-01T00:00:00Z", thumbnails: {} } })) }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const results = await Promise.all(Array.from({ length: 5 }, () => getPostVideos(block("Shared-vid1"))));
+    assert.equal(calls, 1);
+    assert.ok(results.every((r) => hasVideoSchemaFields(r.videos[0])));
+  } finally {
+    globalThis.fetch = saved.fetch;
+    Date.now = saved.now;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
 });
 
 test("VideoObject carries Google's required fields, indexed @ids and no contentUrl", () => {
