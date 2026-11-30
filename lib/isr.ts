@@ -56,3 +56,11 @@ export const REVALIDATE_NOT_FOUND = 86400 // 24h
  * that actually errored, not to the ~520 healthy ones.
  */
 export const REVALIDATE_ERROR = 60 // 1m
+
+/**
+ * A post whose YouTube metadata lookup failed (API down or out of quota) renders
+ * its players without VideoObject. Retry within the hour so the schema comes back
+ * soon after the API does, without the 1m cadence reserved for WordPress outages.
+ * Only pages with a failed video lookup get this.
+ */
+export const REVALIDATE_VIDEO_RETRY = 3600 // 1h

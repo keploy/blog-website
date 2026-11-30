@@ -20,7 +20,7 @@ import {
 import ContainerSlug from "../../components/containerSlug";
 import { useEffect, useMemo, useRef } from "react";
 import { useScroll, useSpringValue } from "@react-spring/web";
-import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND, REVALIDATE_VIDEO_RETRY } from "../../lib/isr";
 import { calculateReadingTime } from "../../utils/calculateReadingTime";
 import { AUTHOR_AVATAR_PLACEHOLDER, resolveAuthorAvatar } from "../../lib/constants";
 import dynamic from "next/dynamic";
@@ -406,6 +406,7 @@ export const getStaticProps: GetStaticProps = async ({
     // this request twice in total instead of twice per post.
     const authorDetails = await getReviewAuthors();
 
+    const { videos, retrySoon } = await getPostVideos(data.post?.content);
     return {
       props: {
         preview,
@@ -413,9 +414,9 @@ export const getStaticProps: GetStaticProps = async ({
         posts: moreStories?.communityMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slug),
-        videos: await getPostVideos(data.post?.content),
+        videos,
       },
-      revalidate: REVALIDATE_CONTENT,
+      revalidate: retrySoon ? REVALIDATE_VIDEO_RETRY : REVALIDATE_CONTENT,
     };
   } catch (error) {
     console.error("community/[slug] getStaticProps error:", error);
