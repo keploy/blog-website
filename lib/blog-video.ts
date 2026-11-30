@@ -5,7 +5,8 @@ export interface VideoSplitState {
   depth: number;
 }
 
-const CONTAINER_TAGS = "div|section|article|aside|main|header|footer|nav|details|blockquote|figure|table|ul|ol|li|form";
+const CONTAINER_TAGS =
+  "div|section|article|aside|main|header|footer|nav|details|blockquote|figure|table|ul|ol|li|dl|dd|dt|center|form";
 const TAG_REGEX = new RegExp(`<(\\/?)(${CONTAINER_TAGS}|h2)(?=[\\s>/])[^>]*>`, "gi");
 
 /**
@@ -17,12 +18,14 @@ const TAG_REGEX = new RegExp(`<(\\/?)(${CONTAINER_TAGS}|h2)(?=[\\s>/])[^>]*>`, "
  */
 export function findVideoSplit(html: string, state: VideoSplitState): VideoSplitState & { index: number | null } {
   let { seen, depth } = state;
+  // Blank out comments (same length, so indexes still point into `html`).
+  const scannable = html.replace(/<!--[\s\S]*?-->/g, (c) => " ".repeat(c.length));
   const tagRegex = new RegExp(TAG_REGEX);
   let match: RegExpExecArray | null;
-  while ((match = tagRegex.exec(html))) {
-    const [, closing, tag] = match;
+  while ((match = tagRegex.exec(scannable))) {
+    const [tagText, closing, tag] = match;
     if (tag.toLowerCase() !== "h2") {
-      depth = Math.max(0, depth + (closing ? -1 : 1));
+      if (!tagText.endsWith("/>")) depth = Math.max(0, depth + (closing ? -1 : 1));
       continue;
     }
     if (closing || depth > 0) continue;
