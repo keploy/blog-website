@@ -34,9 +34,9 @@ const YOUTUBE_URL = /(?:https?:)?\/\/(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com
 // height-0 box is left), a <p> containing an iframe (split around the player so no <p><figure>
 // is left), or a bare iframe.
 const IFRAME_SOURCE =
-  `<div\\b[^>]*>\\s*<iframe\\b[^>]*>\\s*<\\/iframe>\\s*<\\/div>` +
-  `|<p\\b[^>]*>(?:(?!<\\/?p\\b)[\\s\\S])*?<iframe\\b[^>]*>\\s*<\\/iframe>(?:(?!<\\/?p\\b)[\\s\\S])*?<\\/p>` +
-  `|<iframe\\b[^>]*>\\s*<\\/iframe>`;
+  `<div\\b[^>]*>\\s*<iframe\\b[^>]*>[\\s\\S]*?<\\/iframe>\\s*<\\/div>` +
+  `|<p\\b[^>]*>(?:(?!<\\/?p\\b)[\\s\\S])*?<iframe\\b[^>]*>[\\s\\S]*?<\\/iframe>(?:(?!<\\/?p\\b)[\\s\\S])*?<\\/p>` +
+  `|<iframe\\b[^>]*>[\\s\\S]*?<\\/iframe>`;
 const IFRAME_REGEX = new RegExp(IFRAME_SOURCE, "gi");
 // A <figure> (WordPress embed block, or any figure that may hold an iframe), or the above.
 const EMBED_REGEX = new RegExp(`<figure\\b[^>]*>[\\s\\S]*?<\\/figure>|${IFRAME_SOURCE}`, "gi");
@@ -141,9 +141,13 @@ function transformEmbeds(html: string, onEmbed: OnEmbed): string {
 function replaceIframeMarkup(markup: string, onEmbed: OnEmbed): string {
   if (/^<p\b/i.test(markup)) {
     // <p>text <iframe> text</p> → <p>text</p> player <p>text</p>
-    const [, open, before, iframe, after] = markup.match(/^(<p\b[^>]*>)([\s\S]*?)(<iframe\b[^>]*>\s*<\/iframe>)([\s\S]*)<\/p>$/i)!;
+    const [, open, before, iframe, after] = markup.match(/^(<p\b[^>]*>)([\s\S]*?)(<iframe\b[^>]*>[\s\S]*?<\/iframe>)([\s\S]*)<\/p>$/i)!;
     const embed = parseEmbed(iframe);
-    if (!embed) return markup;
+    if (!embed) {
+      // A non-YouTube iframe first (Vimeo, CodePen…): keep it, and look for YouTube in the rest.
+      const rest = `${open}${after}</p>`;
+      return findYouTubeEmbeds(rest).length ? `${open}${before}${iframe}</p>${transformEmbeds(rest, onEmbed)}` : markup;
+    }
     return (
       (before.trim() ? `${open}${before}</p>` : "") +
       onEmbed(embed) +
@@ -215,8 +219,9 @@ const CACHE_TTL_MS = REVALIDATE_CONTENT * 1000;
 const API_PAUSE_MS = 10 * 60 * 1000;
 const CACHE_MAX = 1000;
 // Expired entries stay as the fallback for a failed refresh, so the map is capped instead.
-const cache = new Map<string, { video: PostVideo; fetchedAt: number }>();
-const remember = (id: string, video: PostVideo, fetchedAt: number) => {
+// `video: null` records "the API doesn't return this id" (deleted/private) for the same TTL.
+const cache = new Map<string, { video: PostVideo | null; fetchedAt: number }>();
+const remember = (id: string, video: PostVideo | null, fetchedAt: number) => {
   cache.delete(id);
   cache.set(id, { video, fetchedAt });
   while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
@@ -247,7 +252,7 @@ export async function getPostVideos(
   const now = Date.now();
   const fresh = (id: string) => {
     const hit = cache.get(id);
-    return hit && now - hit.fetchedAt < CACHE_TTL_MS ? hit.video : undefined;
+    return Boolean(hit && now - hit.fetchedAt < CACHE_TTL_MS);
   };
   const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
   let lookupFailed = Boolean(key && missing.length && now < apiPausedUntil);
@@ -270,8 +275,9 @@ export async function getPostVideos(
             // A malformed item keeps its previous entry; it shouldn't block the rest.
           }
         }
-        // Not returned by a successful call: deleted or private, so stop describing it.
-        for (const id of batch) if (!listed.has(id)) cache.delete(id);
+        // Not returned by a successful call: deleted or private. Stop describing it, and don't
+        // spend quota asking again until the entry expires.
+        for (const id of batch) if (!listed.has(id)) remember(id, null, now);
       } catch (error) {
         lookupFailed = true;
         // Back off so an outage or exhausted quota costs one request and one warning, not one per post.
