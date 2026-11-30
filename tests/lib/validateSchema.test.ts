@@ -183,3 +183,30 @@ test("VideoObject missing a Google-required field is an error", () => {
     );
   }
 });
+
+test("VideoObject with a blank or empty-array required field is an error", () => {
+  for (const [field, value] of [["name", "  "], ["thumbnailUrl", []], ["thumbnailUrl", [""]]] as const) {
+    const node: Record<string, unknown> = {
+      "@context": "https://schema.org",
+      "@type": "VideoObject",
+      name: "X",
+      thumbnailUrl: ["https://i.ytimg.com/vi/x/hqdefault.jpg"],
+      uploadDate: "2026-01-01T00:00:00+00:00",
+      [field]: value,
+    };
+    assert.ok(
+      lintBlocks([block(node)]).some((f) => f.rule === "videoobject-missing-required-field" && f.message.includes(field)),
+      `${field}=${JSON.stringify(value)}`,
+    );
+  }
+  const complete = lintBlocks([
+    block({
+      "@context": "https://schema.org",
+      "@type": "VideoObject",
+      name: "X",
+      thumbnailUrl: ["https://i.ytimg.com/vi/x/hqdefault.jpg"],
+      uploadDate: "2026-01-01T00:00:00+00:00",
+    }),
+  ]);
+  assert.ok(!complete.some((f) => f.rule === "videoobject-missing-required-field"));
+});

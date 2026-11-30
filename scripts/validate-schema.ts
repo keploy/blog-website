@@ -334,7 +334,8 @@ const RULES: Array<(nodes: Node[]) => Finding[]> = [
       if (!typesOf(n).has("videoobject")) continue;
       for (const field of ["name", "thumbnailUrl", "uploadDate"]) {
         const v = n.data[field];
-        if (v === undefined || v === null || v === "") {
+        const values = (Array.isArray(v) ? v : [v]).filter((x) => typeof x !== "string" || x.trim() !== "");
+        if (values.every((x) => x === undefined || x === null)) {
           out.push({
             severity: "error",
             rule: "videoobject-missing-required-field",
