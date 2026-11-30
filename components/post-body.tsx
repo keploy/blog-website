@@ -13,6 +13,7 @@ import type { ContentModalConfig } from "../config/content-modals";
 import { injectInlineMarkers } from "../lib/content-modals";
 import type { BlogVideo as BlogVideoData } from "../config/blog-videos";
 import BlogVideo from "./BlogVideo";
+import { findVideoSplit } from "../lib/blog-video";
 
 /* ── Heavy components: lazy-loaded to reduce initial JS bundle ── */
 // SSR stays on, so modal copy is still in the HTML; the chunk only loads on posts that have modals.
@@ -482,28 +483,22 @@ export default function PostBody({
       return applyPromos(html, key, promoFromIndex, isContinuation);
     };
 
-    // Video goes right before the second top-level <h2>, after the intro section and
-    // out of the first screen; a post without one gets it after the content.
+    // A post with fewer than two top-level <h2>s gets the video after the content.
     let h2Seen = 0;
     let videoInjected = false;
     const processWithVideo = (html: string, key: number, isContinuation = false): ReactNode => {
       if (video && !videoInjected) {
-        const h2Regex = /<h2[\s>]/gi;
-        let match: RegExpExecArray | null;
-        while ((match = h2Regex.exec(html))) {
-          h2Seen++;
-          const before = html.slice(0, match.index);
-          const isTopLevel = (before.match(/<div\b/gi) || []).length === (before.match(/<\/div>/gi) || []).length;
-          if (h2Seen >= 2 && isTopLevel) {
-            videoInjected = true;
-            return (
-              <Fragment key={key}>
-                {processHtmlPart(before, `${key}-bv`, 0, isContinuation)}
-                <BlogVideo video={video} />
-                {processHtmlPart(html.slice(match.index), `${key}-av`, 0)}
-              </Fragment>
-            );
-          }
+        const split = findVideoSplit(html, h2Seen);
+        h2Seen = split.seen;
+        if (split.index !== null) {
+          videoInjected = true;
+          return (
+            <Fragment key={key}>
+              {processHtmlPart(html.slice(0, split.index), `${key}-bv`, 0, isContinuation)}
+              <BlogVideo video={video} />
+              {processHtmlPart(html.slice(split.index), `${key}-av`, 0)}
+            </Fragment>
+          );
         }
       }
       return processHtmlPart(html, key, 0, isContinuation);
