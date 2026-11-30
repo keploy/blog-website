@@ -382,7 +382,7 @@ export default function PostBody({
 
   // Expensive: HTML parsing, tooltip injection, promo/gated splitting \u2014 no copySuccessList dep
 
-  const { parts: parsedParts, injectedModalIds } = useMemo((): { parts: ParsedPart[]; injectedModalIds: Set<string> } => {
+  const { parts: parsedParts, injectedModalIds, videoAtEnd } = useMemo((): { parts: ParsedPart[]; injectedModalIds: Set<string>; videoAtEnd: boolean } => {
     const safeContent = replacedContent || "";
 
     // One tag-aware pass for modal triggers and tooltips, run on every rendered HTML chunk.
@@ -492,15 +492,22 @@ export default function PostBody({
     let videoInjected = false;
     const processWithVideo = (html: string, key: number, isContinuation = false): ReactNode => {
       if (video && !videoInjected) {
-        const split = findVideoSplit(html, videoSplitState);
+        const pendingAnchors = [
+          ...(gatedRegex && !gatedInjected ? [gatedRegex] : []),
+          ...inlinePromoConfigs
+            .filter((_, i) => !promoIndexInjected.has(i))
+            .map((c) => buildPromoSplitRegex(c.afterText)),
+        ];
+        const split = findVideoSplit(html, videoSplitState, pendingAnchors);
         videoSplitState = { seen: split.seen, depth: split.depth };
         if (split.index !== null) {
           videoInjected = true;
+          // The after part opens with an <h2>; continuation keeps its divider (.content h2:first-child drops it).
           return (
             <Fragment key={key}>
               {processHtmlPart(html.slice(0, split.index), `${key}-bv`, 0, isContinuation)}
               <BlogVideo video={video} />
-              {processHtmlPart(html.slice(split.index), `${key}-av`, 0)}
+              {processHtmlPart(html.slice(split.index), `${key}-av`, 0, true)}
             </Fragment>
           );
         }
@@ -515,7 +522,8 @@ export default function PostBody({
     const codeBlocks = safeContent.match(/<pre[\s\S]*?<\/pre>/gm);
 
     if (!codeBlocks) {
-      return { parts: appendMissedPromos(appendVideo([{ type: "text", node: processWithVideo(safeContent, 0) }])), injectedModalIds };
+      const parts = appendMissedPromos(appendVideo([{ type: "text", node: processWithVideo(safeContent, 0) }]));
+      return { parts, injectedModalIds, videoAtEnd: Boolean(video) && !videoInjected };
     }
 
     const decodeHtmlEntities = (str: string): string => {
@@ -581,7 +589,7 @@ export default function PostBody({
         return { type: "text", node: processWithVideo(part, index, isContinuation) };
       });
 
-    return { parts: appendMissedPromos(appendVideo(mappedParts)), injectedModalIds };
+    return { parts: appendMissedPromos(appendVideo(mappedParts)), injectedModalIds, videoAtEnd: Boolean(video) && !videoInjected };
   }, [replacedContent, blogSlug, tooltipConfigs, contentModalConfigs, video]);
 
   // Only modals whose anchor was found get rendered: hidden copy with no way to open it would read as cloaking.
@@ -597,6 +605,13 @@ export default function PostBody({
     const missing = contentModalConfigs.filter((m) => !injectedModalIds.has(m.id)).map((m) => m.id);
     if (missing.length) console.warn("[content-modals] anchor not found:", missing);
   }, [contentModalConfigs, injectedModalIds]);
+
+  // A configured video with no second top-level <h2> to sit before lands after the content.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production" && videoAtEnd) {
+      console.warn("[blog-video] no second top-level <h2> found; video placed after the content:", video?.youtubeId);
+    }
+  }, [videoAtEnd, video]);
 
   // Cheap: renders code blocks with current copy state \u2014 no HTML parsing
   const renderedContent = useMemo(() => {
