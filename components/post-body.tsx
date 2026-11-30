@@ -11,6 +11,8 @@ import KeywordTooltipLayer from "./KeywordTooltipLayer";
 import { getTooltipsForSlug } from "../config/keyword-tooltips";
 import type { ContentModalConfig } from "../config/content-modals";
 import { injectInlineMarkers } from "../lib/content-modals";
+import type { BlogVideoConfig } from "../config/blog-videos";
+import BlogVideo from "./BlogVideo";
 
 /* ── Heavy components: lazy-loaded to reduce initial JS bundle ── */
 // SSR stays on, so modal copy is still in the HTML; the chunk only loads on posts that have modals.
@@ -51,6 +53,7 @@ export default function PostBody({
   slug,
   categories,
   contentModals,
+  video,
 }: {
   content: Post["content"];
   authorName: Post["ppmaAuthorName"];
@@ -61,6 +64,7 @@ export default function PostBody({
   categories?: Post["categories"];
   /** Resolved in getStaticProps so modal copy never ships in the client bundle. */
   contentModals?: ContentModalConfig[];
+  video?: BlogVideoConfig | null;
 }) {
   const [tocItems, setTocItems] = useState([]);
   const [copySuccessList, setCopySuccessList] = useState([]);
@@ -460,7 +464,7 @@ export default function PostBody({
     })();
 
     // processHtmlPart: gated report injection layer on top of applyPromos
-    const processHtmlPart = (html: string, key: number, promoFromIndex: number, isContinuation = false): ReactNode => {
+    const processHtmlPart = (html: string, key: number | string, promoFromIndex: number, isContinuation = false): ReactNode => {
       if (gatedConfig && gatedRegex && !gatedInjected) {
         const match = gatedRegex.exec(html);
         if (match) {
@@ -478,10 +482,41 @@ export default function PostBody({
       return applyPromos(html, key, promoFromIndex, isContinuation);
     };
 
+    // Video goes right before the second top-level <h2>, after the intro section and
+    // out of the first screen; a post without one gets it after the content.
+    let h2Seen = 0;
+    let videoInjected = false;
+    const processWithVideo = (html: string, key: number, isContinuation = false): ReactNode => {
+      if (video && !videoInjected) {
+        const h2Regex = /<h2[\s>]/gi;
+        let match: RegExpExecArray | null;
+        while ((match = h2Regex.exec(html))) {
+          h2Seen++;
+          const before = html.slice(0, match.index);
+          const isTopLevel = (before.match(/<div\b/gi) || []).length === (before.match(/<\/div>/gi) || []).length;
+          if (h2Seen >= 2 && isTopLevel) {
+            videoInjected = true;
+            return (
+              <Fragment key={key}>
+                {processHtmlPart(before, `${key}-bv`, 0, isContinuation)}
+                <BlogVideo video={video} />
+                {processHtmlPart(html.slice(match.index), `${key}-av`, 0)}
+              </Fragment>
+            );
+          }
+        }
+      }
+      return processHtmlPart(html, key, 0, isContinuation);
+    };
+    const appendVideo = (parts: ParsedPart[]): ParsedPart[] =>
+      video && !videoInjected
+        ? [...parts, { type: "text", node: <BlogVideo key="blog-video" video={video} /> }]
+        : parts;
+
     const codeBlocks = safeContent.match(/<pre[\s\S]*?<\/pre>/gm);
 
     if (!codeBlocks) {
-      return { parts: appendMissedPromos([{ type: "text", node: processHtmlPart(safeContent, 0, 0) }]), injectedModalIds };
+      return { parts: appendMissedPromos(appendVideo([{ type: "text", node: processWithVideo(safeContent, 0) }])), injectedModalIds };
     }
 
     const decodeHtmlEntities = (str: string): string => {
@@ -543,11 +578,11 @@ export default function PostBody({
           const parts = part.split(splitRegex);
           return parts.length > 1 && !parts.slice(2).join("").trim();
         });
-        return { type: "text", node: processHtmlPart(part, index, 0, isContinuation) };
+        return { type: "text", node: processWithVideo(part, index, isContinuation) };
       });
 
-    return { parts: appendMissedPromos(mappedParts), injectedModalIds };
-  }, [replacedContent, blogSlug, tooltipConfigs, contentModalConfigs]);
+    return { parts: appendMissedPromos(appendVideo(mappedParts)), injectedModalIds };
+  }, [replacedContent, blogSlug, tooltipConfigs, contentModalConfigs, video]);
 
   // Only modals whose anchor was found get rendered: hidden copy with no way to open it would read as cloaking.
   const renderedModals = useMemo(
