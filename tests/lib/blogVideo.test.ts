@@ -67,7 +67,7 @@ test("getBlogVideoForSlug falls back to the YouTube thumbnail and returns null w
   }
 });
 
-const fresh = () => ({ seen: 0, depth: 0 });
+const fresh = () => ({ seen: 0, stack: [] as string[] });
 
 test("video goes before the second top-level h2", () => {
   const html = "<p>intro</p><h2>One</h2><p>a</p><h2 id=\"two\">Two</h2><p>b</p>";
@@ -83,9 +83,9 @@ test("h2 count carries across chunks", () => {
   assert.equal(second.index, "<p>more</p>".length);
 });
 
-test("open-container depth carries across chunks", () => {
+test("open containers carry across chunks", () => {
   const first = findVideoSplit("<h2>One</h2><div class=\"wrap\">", fresh());
-  assert.equal(first.depth, 1);
+  assert.deepEqual(first.stack, ["div"]);
   const second = findVideoSplit("<h2>Inside</h2></div><h2>Two</h2>", first);
   assert.equal(second.index, "<h2>Inside</h2></div>".length);
 });
@@ -99,11 +99,22 @@ test("an h2 inside any open container is skipped and not counted", () => {
   assert.equal(boxedFirst.slice(findVideoSplit(boxedFirst, fresh()).index!), "<h2>Two</h2>");
 });
 
-test("tags inside comments and self-closing containers don't change depth", () => {
-  const html = "<!-- <div class=\"old\"> --><h2>One</h2><div/><h2>Two</h2>";
+test("tags inside comments are ignored", () => {
+  const html = "<!-- <div class=\"old\"> --><h2>One</h2><h2>Two</h2>";
   assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>");
   const commentedH2 = "<h2>One</h2><!-- <h2>Hidden</h2> --><h2>Two</h2>";
   assert.equal(commentedH2.slice(findVideoSplit(commentedH2, fresh()).index!), "<h2>Two</h2>");
+});
+
+test("a self-closing container stays open, as in the HTML parser", () => {
+  assert.equal(findVideoSplit("<h2>One</h2><div/><p>x</p><h2>Two</h2>", fresh()).index, null);
+});
+
+test("omitted li, dd and dt end tags close like the HTML parser closes them", () => {
+  for (const list of ["<ul><li>a<li>b</ul>", "<ol><li>a<li>b<li>c</ol>", "<dl><dt>t<dd>a<dt>u<dd>b</dl>"]) {
+    const html = `<h2>One</h2>${list}<h2>Two</h2>`;
+    assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>", list);
+  }
 });
 
 test("container tags inside scripts and styles don't change depth", () => {
@@ -117,6 +128,12 @@ test("an h2 inside a pending promo or gated anchor match is passed over", () => 
   assert.equal(html.slice(findVideoSplit(html, fresh(), [anchor]).index!), "<h2>Three</h2>");
   const elsewhere = /(Not in this post[\s\S]*?<\/p>)/i;
   assert.equal(html.slice(findVideoSplit(html, fresh(), [elsewhere]).index!), "<h2>Two</h2><p>a</p><h2>Three</h2>");
+});
+
+test("an afterHeading anchor doesn't push the video past earlier headings", () => {
+  const html = "<h2>One</h2><p>a</p><h2>Two</h2><p>b</p><h2>Gated heading</h2><p>c</p>";
+  const afterHeading = /<h[1-6][^>]*>[\s\S]*?Gated heading[\s\S]*?<\/h[1-6]>/i;
+  assert.equal(html.slice(findVideoSplit(html, fresh(), [afterHeading]).index!), "<h2>Two</h2><p>b</p><h2>Gated heading</h2><p>c</p>");
 });
 
 test("no split with fewer than two h2s, and look-alike tags are ignored", () => {
