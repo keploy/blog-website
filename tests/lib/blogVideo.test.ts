@@ -1,0 +1,135 @@
+/**
+ * Unit tests for post videos: the config, the placement helper, the
+ * VideoObject schema and the server HTML of the click-to-load player.
+ *
+ * Run via: `npm run test:unit`
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as React from "react";
+import { renderToString } from "react-dom/server";
+import { blogVideos, getBlogVideoForSlug, type BlogVideo } from "../../config/blog-videos";
+import { findVideoSplit } from "../../lib/blog-video";
+import { getBlogPostingSchema, getVideoObjectSchema } from "../../lib/structured-data";
+import { lintBlocks } from "../../scripts/validate-schema";
+
+// tsx compiles JSX with the classic runtime here (tsconfig keeps jsx: "preserve" for Next).
+(globalThis as Record<string, unknown>).React = React;
+
+const URL_ = "https://keploy.io/blog/technology/x";
+
+const video = (overrides: Partial<BlogVideo> = {}): BlogVideo => ({
+  blogSlug: "x",
+  youtubeId: "W6kh-TCUQH0",
+  title: "API Testing with Keploy",
+  description: "Record real API calls and replay them as tests.",
+  uploadDate: "2026-11-28T10:00:00+05:30",
+  duration: "PT45S",
+  thumbnailUrl: "https://i.ytimg.com/vi/W6kh-TCUQH0/hqdefault.jpg",
+  ...overrides,
+});
+
+const renderPlayer = async (v: BlogVideo) => {
+  const { default: BlogVideoPlayer } = await import("../../components/BlogVideo");
+  return renderToString(React.createElement(BlogVideoPlayer, { video: v }));
+};
+
+test("every configured video is complete and valid", () => {
+  const slugs = new Set<string>();
+  for (const v of blogVideos) {
+    assert.ok(!slugs.has(v.blogSlug), `duplicate video for ${v.blogSlug}`);
+    slugs.add(v.blogSlug);
+    assert.match(v.youtubeId, /^[\w-]{11}$/, `${v.blogSlug}: youtubeId`);
+    assert.ok(v.title.trim(), `${v.blogSlug}: title`);
+    assert.ok(v.description.trim(), `${v.blogSlug}: description`);
+    assert.match(v.uploadDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/, `${v.blogSlug}: uploadDate`);
+    assert.ok(!Number.isNaN(Date.parse(v.uploadDate)), `${v.blogSlug}: uploadDate parses`);
+    assert.match(v.duration, /^PT(?=\d)(\d+H)?(\d+M)?(\d+S)?$/, `${v.blogSlug}: duration`);
+    if (v.thumbnailUrl) assert.match(v.thumbnailUrl, /^https:\/\//, `${v.blogSlug}: thumbnailUrl`);
+  }
+});
+
+test("getBlogVideoForSlug falls back to the YouTube thumbnail and returns null when unset", () => {
+  blogVideos.push({ ...video({ blogSlug: "__test__" }), thumbnailUrl: undefined });
+  try {
+    assert.equal(
+      getBlogVideoForSlug("__test__")?.thumbnailUrl,
+      "https://i.ytimg.com/vi/W6kh-TCUQH0/hqdefault.jpg",
+    );
+    assert.equal(getBlogVideoForSlug("__missing__"), null);
+  } finally {
+    blogVideos.pop();
+  }
+});
+
+test("video goes before the second top-level h2", () => {
+  const html = "<p>intro</p><h2>One</h2><p>a</p><h2 id=\"two\">Two</h2><p>b</p>";
+  const { index } = findVideoSplit(html, 0);
+  assert.equal(html.slice(index!), "<h2 id=\"two\">Two</h2><p>b</p>");
+});
+
+test("h2 count carries across chunks", () => {
+  const first = findVideoSplit("<p>intro</p><h2>One</h2><p>a</p>", 0);
+  assert.equal(first.index, null);
+  assert.equal(first.seen, 1);
+  const second = findVideoSplit("<p>more</p><h2>Two</h2>", first.seen);
+  assert.equal(second.index, "<p>more</p>".length);
+});
+
+test("an h2 inside an open div is skipped", () => {
+  const html = "<h2>One</h2><div class=\"box\"><h2>Boxed</h2></div><h2>Three</h2>";
+  const { index } = findVideoSplit(html, 0);
+  assert.equal(html.slice(index!), "<h2>Three</h2>");
+});
+
+test("no split with fewer than two h2s, and h2-like tags are ignored", () => {
+  assert.equal(findVideoSplit("<p>a</p><h2>Only</h2><h2x>no</h2x>", 0).index, null);
+});
+
+test("VideoObject carries Google's required fields and no contentUrl", () => {
+  const schema = getVideoObjectSchema(video(), URL_);
+  assert.equal(schema["@type"], "VideoObject");
+  assert.equal(schema["@id"], `${URL_}#video`);
+  assert.equal(schema.name, "API Testing with Keploy");
+  assert.equal(schema.thumbnailUrl, "https://i.ytimg.com/vi/W6kh-TCUQH0/hqdefault.jpg");
+  assert.equal(schema.uploadDate, "2026-11-28T10:00:00+05:30");
+  assert.equal(schema.duration, "PT45S");
+  assert.equal(schema.embedUrl, "https://www.youtube.com/embed/W6kh-TCUQH0");
+  assert.ok(!("contentUrl" in schema));
+  assert.ok(!("transcript" in schema));
+  assert.equal(getVideoObjectSchema(video({ transcript: "Hello" }), URL_).transcript, "Hello");
+});
+
+test("article links to the video by @id only when the post has one", () => {
+  const base = { title: "T", url: URL_, datePublished: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(getBlogPostingSchema({ ...base, hasVideo: true }).video, { "@id": `${URL_}#video` });
+  assert.ok(!("video" in getBlogPostingSchema(base)));
+});
+
+test("article + VideoObject lint clean together", () => {
+  const blocks = [
+    getBlogPostingSchema({ title: "T", url: URL_, datePublished: "2026-01-01T00:00:00Z", hasVideo: true }),
+    getVideoObjectSchema(video(), URL_),
+  ].map((s) => JSON.stringify(s));
+  assert.deepEqual(lintBlocks(blocks), []);
+});
+
+test("server HTML has a poster and a link, and nothing from the YouTube player", async () => {
+  const html = await renderPlayer(video());
+  assert.ok(!/<iframe/i.test(html));
+  assert.ok(!html.includes("youtube-nocookie.com"));
+  assert.ok(!html.includes("youtube.com/embed"));
+  assert.ok(!html.includes("<script"));
+  assert.match(html, /<a [^>]*href="https:\/\/www\.youtube\.com\/watch\?v=W6kh-TCUQH0"/);
+  assert.match(html, /<img [^>]*src="https:\/\/i\.ytimg\.com\/vi\/W6kh-TCUQH0\/hqdefault\.jpg"[^>]*loading="lazy"/);
+  assert.match(html, /aspect-video/);
+  assert.ok(!html.includes("<details"));
+});
+
+test("portrait videos get a 9:16 box capped at 360px, and the transcript renders", async () => {
+  const html = await renderPlayer(video({ orientation: "portrait", transcript: "Line one" }));
+  assert.match(html, /aspect-\[9\/16\]/);
+  assert.match(html, /max-w-\[360px\]/);
+  assert.match(html, /<details[^>]*><summary[^>]*>Video transcript<\/summary><p[^>]*>Line one<\/p><\/details>/);
+});
