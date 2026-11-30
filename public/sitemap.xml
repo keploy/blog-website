@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -475,11 +475,11 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-tools</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>0.70</priority>
     <image:image>
-      <image:loc>https://wp.keploy.io/wp-content/uploads/2024/10/My-Banner-3.png</image:loc>
-      <image:title>Discover the top free API testing tools every developer should know. Enhance your software development with Postman, SoapUI, Thunder Client, and more.</image:title>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/06/api_testing_tools_featured_image_v2-scaled.webp</image:loc>
+      <image:title>API testing tools comparison guide for developers in 2026</image:title>
     </image:image>
   </url>
   <url>
@@ -923,7 +923,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/ci-pipeline</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/What-Is-a-CI-Pipeline-Steps-Example-Best-Practices.webp</image:loc>
@@ -977,7 +977,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/complete-guide-to-ci-testing</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/12/A-Complete-Guide-to-CI-Testing-Benefits-Tools-Workflow.webp</image:loc>
@@ -1020,11 +1020,19 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/continuous-integration</loc>
-    <lastmod>2026-11-25</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/What-Is-Continuous-Integration.webp</image:loc>
       <image:title>What is continuous integration: the CI loop of commit, trigger, build, test and feedback</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/continuous-integration-server</loc>
+    <lastmod>2026-11-30</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/What-Is-a-Continuous-Integration-Server.webp</image:loc>
     </image:image>
   </url>
   <url>
@@ -2971,7 +2979,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/software-testing-strategies</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/02/software-testing-Strategies.webp</image:loc>
