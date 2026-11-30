@@ -106,6 +106,19 @@ test("tags inside comments and self-closing containers don't change depth", () =
   assert.equal(commentedH2.slice(findVideoSplit(commentedH2, fresh()).index!), "<h2>Two</h2>");
 });
 
+test("container tags inside scripts and styles don't change depth", () => {
+  const html = "<script>document.write('<div>')</script><style>.x{}</style><h2>One</h2><h2>Two</h2>";
+  assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>");
+});
+
+test("an h2 inside a pending promo or gated anchor match is passed over", () => {
+  const html = "<h2>One</h2><table><tr><td>Anchor phrase</td></tr></table><h2>Two</h2><p>a</p><h2>Three</h2>";
+  const anchor = /(Anchor phrase[\s\S]*?<\/(?:p|li|div|h[1-6])>)/i;
+  assert.equal(html.slice(findVideoSplit(html, fresh(), [anchor]).index!), "<h2>Three</h2>");
+  const elsewhere = /(Not in this post[\s\S]*?<\/p>)/i;
+  assert.equal(html.slice(findVideoSplit(html, fresh(), [elsewhere]).index!), "<h2>Two</h2><p>a</p><h2>Three</h2>");
+});
+
 test("no split with fewer than two h2s, and look-alike tags are ignored", () => {
   assert.equal(findVideoSplit("<p>a</p><h2>Only</h2><h2x>no</h2x>", fresh()).index, null);
   const html = "<link rel=\"x\"><h2>One</h2><divider></divider><h2>Two</h2>";
