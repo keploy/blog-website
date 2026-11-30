@@ -68,7 +68,7 @@ test("replaces each embed with a poster and watch link, no iframe, keeping the w
   const out = replaceYouTubeEmbeds(html, [apiVideo()]);
   assert.ok(!/<iframe/i.test(out));
   assert.ok(!out.includes("youtube.com/embed"));
-  assert.match(out, /^<p>a<\/p><figure class="blog-video blog-video--portrait" data-testid="blog-video">/);
+  assert.match(out, /^<p>a<\/p><figure class="blog-video blog-video--pillarbox" data-testid="blog-video">/);
   assert.match(out, /<a class="blog-video__play" href="https:\/\/www\.youtube\.com\/watch\?v=nUbQKVZ8Cuc" data-video-id="nUbQKVZ8Cuc"/);
   assert.match(out, /<img src="https:\/\/i\.ytimg\.com\/vi\/nUbQKVZ8Cuc\/maxresdefault\.jpg"[^>]*loading="lazy"/);
   assert.match(out, /<figcaption>Watch <em>this<\/em><\/figcaption><\/figure><p>b<\/p>$/);
@@ -109,11 +109,31 @@ test("a div or p holding only the iframe is replaced whole", () => {
   assert.equal(replaceYouTubeEmbeds(vimeo, []), vimeo);
 });
 
-test("the WordPress aspect class wins over the API's orientation", () => {
+test("every player is 16:9; vertical sources get a pillarboxed poster, WordPress aspect first", () => {
   const out = replaceYouTubeEmbeds(block("nUbQKVZ8Cuc", "9-16"), [apiVideo({ orientation: "landscape" })]);
-  assert.match(out, /class="blog-video blog-video--portrait"/);
+  assert.match(out, /class="blog-video blog-video--pillarbox"/);
+  assert.match(out, /width="1280" height="720"/);
   const raw = `<iframe src="https://www.youtube.com/embed/nUbQKVZ8Cuc"></iframe>`;
-  assert.match(replaceYouTubeEmbeds(raw, [apiVideo({ orientation: "portrait" })]), /blog-video--portrait/);
+  assert.match(replaceYouTubeEmbeds(raw, [apiVideo({ orientation: "portrait" })]), /blog-video--pillarbox/);
+  assert.match(replaceYouTubeEmbeds(block("W6kh-TCUQH0"), []), /class="blog-video" data-testid/);
+});
+
+test("a vertical video logs one build warning", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, warn: console.warn };
+  delete process.env.YOUTUBE_API_KEY;
+  const warnings: string[] = [];
+  console.warn = (msg: string) => warnings.push(msg);
+  try {
+    await getPostVideos(block("Vert-ical01", "9-16") + block("Wide-video1"));
+    await getPostVideos(block("Vert-ical01", "9-16"));
+    const vertical = warnings.filter((w) => w.includes("Vert-ical01"));
+    assert.equal(vertical.length, 1);
+    assert.match(vertical[0], /vertical \(9:16\).*16:9/);
+    assert.ok(!warnings.some((w) => w.includes("Wide-video1")));
+  } finally {
+    console.warn = saved.warn;
+    if (saved.key !== undefined) process.env.YOUTUBE_API_KEY = saved.key;
+  }
 });
 
 test("a YouTube iframe inside a non-embed figure is converted too", () => {
