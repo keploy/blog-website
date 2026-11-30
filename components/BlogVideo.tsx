@@ -37,6 +37,7 @@ export default function BlogVideo({ video }: { video: BlogVideoData }) {
           <a
             href={`https://www.youtube.com/watch?v=${video.youtubeId}`}
             onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
               setPlaying(true);
             }}
