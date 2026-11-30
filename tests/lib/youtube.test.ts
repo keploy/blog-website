@@ -326,7 +326,7 @@ test("a deleted video loses its metadata and a malformed item doesn't pause look
     gone = true;
     const { videos: [deleted], retrySoon } = await getPostVideos(block("Gone-vid001"));
     assert.equal(deleted.uploadDate, undefined, "a video the API no longer returns gets no VideoObject");
-    assert.equal(retrySoon, false, "a deleted video is not a failed lookup");
+    assert.equal(retrySoon, true, "not returned might be a scheduled video going live: revalidate early");
     const { videos } = await getPostVideos(block("Broken-item") + block("Fine-vid001"));
     assert.equal(videos[0].uploadDate, undefined);
     assert.ok(hasVideoSchemaFields(videos[1]), "the good item in the same batch still resolves");
@@ -376,6 +376,59 @@ test("a deleted video is not requested again until its entry expires", async () 
   } finally {
     globalThis.fetch = saved.fetch;
     Date.now = saved.now;
+    if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
+    else process.env.YOUTUBE_API_KEY = saved.key;
+  }
+});
+
+test("a wrapper div with more than the iframe never swallows later content", () => {
+  const html =
+    `<div class="video-container"><iframe src="https://www.youtube.com/embed/AAAAAAAAAAA"></iframe><br>Watch above</div>` +
+    `<h2>Section</h2><p>Lots of text</p>` +
+    `<figure class="wp-block-embed is-provider-youtube"><div class="wp-block-embed__wrapper"><iframe src="https://www.youtube.com/embed/BBBBBBBBBBB"></iframe></div></figure>`;
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.ok(out.includes("<h2>Section</h2><p>Lots of text</p>"), "content between embeds is kept");
+  assert.ok(out.includes("<br>Watch above</div>"));
+  assert.equal((out.match(/data-testid="blog-video"/g) || []).length, 2);
+  assert.equal((out.match(/<figure\b/g) || []).length, (out.match(/<\/figure>/g) || []).length, "no stray </figure>");
+  assert.deepEqual(findYouTubeEmbeds(html).map((e) => e.youtubeId), ["AAAAAAAAAAA", "BBBBBBBBBBB"]);
+  const vimeoFirst = html.replace("https://www.youtube.com/embed/AAAAAAAAAAA", "https://player.vimeo.com/video/1");
+  assert.deepEqual(findYouTubeEmbeds(vimeoFirst).map((e) => e.youtubeId), ["BBBBBBBBBBB"]);
+  assert.ok(replaceYouTubeEmbeds(vimeoFirst, []).includes("<h2>Section</h2><p>Lots of text</p>"));
+});
+
+test("a split paragraph keeps its id on the first half only, and inline wrappers are never cut", () => {
+  const html = `<p id="intro" class="x">Hi <iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe> there</p>`;
+  const out = replaceYouTubeEmbeds(html, []);
+  assert.equal((out.match(/id="intro"/g) || []).length, 1);
+  assert.match(out, /<p class="x"> there<\/p>$/);
+  const wrapped = `<p id="intro">Hi <span><iframe src="https://www.youtube.com/embed/W6kh-TCUQH0"></iframe></span> there</p>`;
+  assert.equal(replaceYouTubeEmbeds(wrapped, []), wrapped);
+});
+
+test("a video the API doesn't return is rechecked after an hour, not a day", async () => {
+  const saved = { key: process.env.YOUTUBE_API_KEY, fetch: globalThis.fetch, now: Date.now, warn: console.warn };
+  process.env.YOUTUBE_API_KEY = "test-key";
+  console.warn = () => {};
+  const base = saved.now() + 20 * 86400 * 1000;
+  Date.now = () => base;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response(JSON.stringify({ items: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await getPostVideos(block("Sched-uled1"));
+    Date.now = () => base + 30 * 60 * 1000;
+    await getPostVideos(block("Sched-uled1"));
+    assert.equal(calls, 1, "within the hour the miss is cached");
+    Date.now = () => base + 61 * 60 * 1000;
+    await getPostVideos(block("Sched-uled1"));
+    assert.equal(calls, 2, "after an hour it is asked again");
+  } finally {
+    globalThis.fetch = saved.fetch;
+    Date.now = saved.now;
+    console.warn = saved.warn;
     if (saved.key === undefined) delete process.env.YOUTUBE_API_KEY;
     else process.env.YOUTUBE_API_KEY = saved.key;
   }
