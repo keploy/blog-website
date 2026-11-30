@@ -33,13 +33,27 @@ const YOUTUBE_URL = /(?:https?:)?\/\/(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com
 // A <div> holding nothing but an iframe (Custom HTML responsive wrapper, replaced whole so no
 // height-0 box is left), a <p> containing an iframe (split around the player so no <p><figure>
 // is left), or a bare iframe.
+// An iframe whose body can't contain another iframe tag, so a match never runs past its own
+// </iframe> into later content.
+const IFRAME = String.raw`<iframe\b[^>]*>(?:(?!<\/?iframe\b)[\s\S])*<\/iframe>`;
 const IFRAME_SOURCE =
-  `<div\\b[^>]*>\\s*<iframe\\b[^>]*>[\\s\\S]*?<\\/iframe>\\s*<\\/div>` +
-  `|<p\\b[^>]*>(?:(?!<\\/?p\\b)[\\s\\S])*?<iframe\\b[^>]*>[\\s\\S]*?<\\/iframe>(?:(?!<\\/?p\\b)[\\s\\S])*?<\\/p>` +
-  `|<iframe\\b[^>]*>[\\s\\S]*?<\\/iframe>`;
+  String.raw`<div\b[^>]*>\s*` + IFRAME + String.raw`\s*<\/div>` +
+  String.raw`|<p\b[^>]*>(?:(?!<\/?p\b)[\s\S])*?` + IFRAME + String.raw`(?:(?!<\/?p\b)[\s\S])*?<\/p>` +
+  "|" + IFRAME;
 const IFRAME_REGEX = new RegExp(IFRAME_SOURCE, "gi");
 // A <figure> (WordPress embed block, or any figure that may hold an iframe), or the above.
-const EMBED_REGEX = new RegExp(`<figure\\b[^>]*>[\\s\\S]*?<\\/figure>|${IFRAME_SOURCE}`, "gi");
+const EMBED_REGEX = new RegExp(String.raw`<figure\b[^>]*>[\s\S]*?<\/figure>|` + IFRAME_SOURCE, "gi");
+const PARAGRAPH_SPLIT = new RegExp(String.raw`^(<p\b[^>]*>)([\s\S]*?)(` + IFRAME + String.raw`)([\s\S]*)<\/p>$`, "i");
+const INLINE_TAG = /<(\/?)(a|abbr|b|cite|code|em|i|label|mark|q|s|small|span|strong|sub|sup|u)\b[^>]*>/gi;
+
+/** True when every inline element opened in `html` is also closed there. */
+function inlineBalanced(html: string): boolean {
+  let depth = 0;
+  const re = new RegExp(INLINE_TAG);
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) depth += m[1] ? -1 : 1;
+  return depth === 0;
+}
 // Embed parameters that shouldn't carry over: we set autoplay ourselves, the rest is tracking.
 const DROPPED_PARAMS = new Set(["autoplay", "feature", "si", "enablejsapi", "origin", "widget_referrer", "v", "t", "start"]);
 
@@ -141,18 +155,18 @@ function transformEmbeds(html: string, onEmbed: OnEmbed): string {
 function replaceIframeMarkup(markup: string, onEmbed: OnEmbed): string {
   if (/^<p\b/i.test(markup)) {
     // <p>text <iframe> text</p> → <p>text</p> player <p>text</p>
-    const [, open, before, iframe, after] = markup.match(/^(<p\b[^>]*>)([\s\S]*?)(<iframe\b[^>]*>[\s\S]*?<\/iframe>)([\s\S]*)<\/p>$/i)!;
+    const [, open, before, iframe, after] = markup.match(PARAGRAPH_SPLIT)!;
+    // Inside an inline wrapper (<span>, <a>…) a split would cut it open: leave the paragraph as is.
+    if (!inlineBalanced(before)) return markup;
+    // The second half must not repeat the paragraph's id.
+    const openRest = open.replace(/\s+id\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
+    const rest = `${openRest}${after}</p>`;
     const embed = parseEmbed(iframe);
     if (!embed) {
       // A non-YouTube iframe first (Vimeo, CodePen…): keep it, and look for YouTube in the rest.
-      const rest = `${open}${after}</p>`;
       return findYouTubeEmbeds(rest).length ? `${open}${before}${iframe}</p>${transformEmbeds(rest, onEmbed)}` : markup;
     }
-    return (
-      (before.trim() ? `${open}${before}</p>` : "") +
-      onEmbed(embed) +
-      (after.trim() ? transformEmbeds(`${open}${after}</p>`, onEmbed) : "")
-    );
+    return (before.trim() ? `${open}${before}</p>` : "") + onEmbed(embed) + (after.trim() ? transformEmbeds(rest, onEmbed) : "");
   }
   const embed = parseEmbed(markup);
   return embed ? onEmbed(embed) : markup;
@@ -215,7 +229,10 @@ export function replaceYouTubeEmbeds(html: string, videos: PostVideo[]): string 
   });
 }
 
-const CACHE_TTL_MS = REVALIDATE_CONTENT * 1000;
+// Half the revalidate interval, so a regeneration never reuses metadata older than one interval.
+const CACHE_TTL_MS = (REVALIDATE_CONTENT * 1000) / 2;
+// "Not returned" (private, scheduled or deleted) is rechecked sooner: a scheduled video may go live.
+const NOT_FOUND_TTL_MS = 60 * 60 * 1000;
 const API_PAUSE_MS = 10 * 60 * 1000;
 const CACHE_MAX = 1000;
 // Expired entries stay as the fallback for a failed refresh, so the map is capped instead.
@@ -228,6 +245,7 @@ const remember = (id: string, video: PostVideo | null, fetchedAt: number) => {
 };
 let warnedNoKey = false;
 const warnedPortrait = new Set<string>();
+const warnedNotFound = new Set<string>();
 let apiPausedUntil = 0;
 
 const firstParagraph = (text: string) => {
@@ -252,7 +270,7 @@ export async function getPostVideos(
   const now = Date.now();
   const fresh = (id: string) => {
     const hit = cache.get(id);
-    return Boolean(hit && now - hit.fetchedAt < CACHE_TTL_MS);
+    return Boolean(hit && now - hit.fetchedAt < (hit.video ? CACHE_TTL_MS : NOT_FOUND_TTL_MS));
   };
   const missing = embeds.map((e) => e.youtubeId).filter((id) => !fresh(id));
   let lookupFailed = Boolean(key && missing.length && now < apiPausedUntil);
@@ -300,7 +318,13 @@ export async function getPostVideos(
         "Embed a 16:9 version for a full-width player."
     );
   });
-  return { videos, retrySoon: lookupFailed && videos.some((v) => !v.uploadDate) };
+  const notReturned = embeds.filter((e) => cache.get(e.youtubeId)?.video === null).map((e) => e.youtubeId);
+  for (const id of notReturned) {
+    if (warnedNotFound.has(id)) continue;
+    warnedNotFound.add(id);
+    console.warn(`[youtube] ${id} wasn't returned by the YouTube API (private, scheduled or deleted); its player renders without VideoObject.`);
+  }
+  return { videos, retrySoon: notReturned.length > 0 || (lookupFailed && videos.some((v) => !v.uploadDate)) };
 }
 
 function fromApi(item: any): PostVideo {
