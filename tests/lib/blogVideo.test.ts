@@ -63,28 +63,42 @@ test("getBlogVideoForSlug falls back to the YouTube thumbnail and returns null w
   }
 });
 
+const fresh = () => ({ seen: 0, depth: 0 });
+
 test("video goes before the second top-level h2", () => {
   const html = "<p>intro</p><h2>One</h2><p>a</p><h2 id=\"two\">Two</h2><p>b</p>";
-  const { index } = findVideoSplit(html, 0);
+  const { index } = findVideoSplit(html, fresh());
   assert.equal(html.slice(index!), "<h2 id=\"two\">Two</h2><p>b</p>");
 });
 
 test("h2 count carries across chunks", () => {
-  const first = findVideoSplit("<p>intro</p><h2>One</h2><p>a</p>", 0);
+  const first = findVideoSplit("<p>intro</p><h2>One</h2><p>a</p>", fresh());
   assert.equal(first.index, null);
   assert.equal(first.seen, 1);
-  const second = findVideoSplit("<p>more</p><h2>Two</h2>", first.seen);
+  const second = findVideoSplit("<p>more</p><h2>Two</h2>", first);
   assert.equal(second.index, "<p>more</p>".length);
 });
 
-test("an h2 inside an open div is skipped", () => {
-  const html = "<h2>One</h2><div class=\"box\"><h2>Boxed</h2></div><h2>Three</h2>";
-  const { index } = findVideoSplit(html, 0);
-  assert.equal(html.slice(index!), "<h2>Three</h2>");
+test("open-container depth carries across chunks", () => {
+  const first = findVideoSplit("<h2>One</h2><div class=\"wrap\">", fresh());
+  assert.equal(first.depth, 1);
+  const second = findVideoSplit("<h2>Inside</h2></div><h2>Two</h2>", first);
+  assert.equal(second.index, "<h2>Inside</h2></div>".length);
 });
 
-test("no split with fewer than two h2s, and h2-like tags are ignored", () => {
-  assert.equal(findVideoSplit("<p>a</p><h2>Only</h2><h2x>no</h2x>", 0).index, null);
+test("an h2 inside any open container is skipped and not counted", () => {
+  for (const tag of ["div", "section", "details", "blockquote", "figure", "table", "ul", "li", "aside"]) {
+    const html = `<h2>One</h2><${tag} class="x"><h2>Boxed</h2></${tag}><h2>Two</h2>`;
+    assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>", tag);
+  }
+  const boxedFirst = "<div class=\"takeaways\"><h2>Key takeaways</h2></div><h2>One</h2><h2>Two</h2>";
+  assert.equal(boxedFirst.slice(findVideoSplit(boxedFirst, fresh()).index!), "<h2>Two</h2>");
+});
+
+test("no split with fewer than two h2s, and look-alike tags are ignored", () => {
+  assert.equal(findVideoSplit("<p>a</p><h2>Only</h2><h2x>no</h2x>", fresh()).index, null);
+  const html = "<link rel=\"x\"><h2>One</h2><divider></divider><h2>Two</h2>";
+  assert.equal(html.slice(findVideoSplit(html, fresh()).index!), "<h2>Two</h2>");
 });
 
 test("VideoObject carries Google's required fields and no contentUrl", () => {
