@@ -10,7 +10,10 @@ export interface BlogVideoConfig {
   duration: string;
   /** "portrait" for 9:16 shorts. Defaults to "landscape" (16:9). */
   orientation?: "landscape" | "portrait";
-  /** Poster image. Defaults to the YouTube hqdefault thumbnail. */
+  /**
+   * Poster image. Defaults to the YouTube hqdefault thumbnail. Must be on i.ytimg.com,
+   * wp.keploy.io or keploy.io, the hosts both CSPs (keploy.io and vercel.json) allow.
+   */
   thumbnailUrl?: string;
   /** Plain text. Rendered on the page and emitted as VideoObject.transcript. */
   transcript?: string;

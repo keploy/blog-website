@@ -46,7 +46,11 @@ test("every configured video is complete and valid", () => {
     assert.match(v.uploadDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/, `${v.blogSlug}: uploadDate`);
     assert.ok(!Number.isNaN(Date.parse(v.uploadDate)), `${v.blogSlug}: uploadDate parses`);
     assert.match(v.duration, /^PT(?=\d)(\d+H)?(\d+M)?(\d+S)?$/, `${v.blogSlug}: duration`);
-    if (v.thumbnailUrl) assert.match(v.thumbnailUrl, /^https:\/\//, `${v.blogSlug}: thumbnailUrl`);
+    if (v.thumbnailUrl) {
+      const { protocol, hostname } = new URL(v.thumbnailUrl);
+      assert.equal(protocol, "https:", `${v.blogSlug}: thumbnailUrl must be https`);
+      assert.ok(["i.ytimg.com", "wp.keploy.io", "keploy.io"].includes(hostname), `${v.blogSlug}: thumbnailUrl host ${hostname} is blocked by img-src`);
+    }
   }
 });
 
