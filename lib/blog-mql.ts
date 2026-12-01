@@ -1,4 +1,4 @@
-import { readJourneyContext } from './journey-attribution';
+import { readJourneyContext, type JourneyContext } from './journey-attribution';
 
 export interface BlogLead {
   email: string;
@@ -48,7 +48,13 @@ export function sendBlogLead(lead: BlogLead): void {
     const cap = FIELD_CAPS[field as keyof BlogLead];
     payload[field] = cap ? String(value).slice(0, cap) : String(value);
   }
-  const { visitorId, attribution } = readJourneyContext();
+  let journey: JourneyContext = {};
+  try {
+    journey = readJourneyContext();
+  } catch {
+    journey = {};
+  }
+  const { visitorId, attribution } = journey;
   if (visitorId) payload.visitorId = visitorId;
   if (attribution) payload.attribution = attribution;
   const controller = new AbortController();
