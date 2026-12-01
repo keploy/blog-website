@@ -1,3 +1,5 @@
+const VISITOR_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+
 export interface JourneyAttribution {
   first?: Record<string, unknown>;
   last?: Record<string, unknown>;
@@ -38,7 +40,7 @@ export function readJourneyContext(
 ): JourneyContext {
   const context: JourneyContext = {};
   const visitorId = readCookie(cookies, 'kp_vid');
-  if (visitorId) context.visitorId = visitorId.slice(0, 64);
+  if (visitorId && VISITOR_ID_PATTERN.test(visitorId)) context.visitorId = visitorId;
 
   const attribution: JourneyAttribution = {};
   const parsed = parseAttrCookie(readCookie(cookies, 'kp_attr'));
