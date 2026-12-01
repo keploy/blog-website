@@ -1,3 +1,5 @@
+import { readJourneyContext } from './journey-attribution';
+
 export interface BlogLead {
   email: string;
   name?: string;
@@ -40,12 +42,15 @@ export function sendBlogLead(lead: BlogLead): void {
     }
     return;
   }
-  const payload: Record<string, string> = {};
+  const payload: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(lead)) {
     if (value === undefined) continue;
     const cap = FIELD_CAPS[field as keyof BlogLead];
     payload[field] = cap ? String(value).slice(0, cap) : String(value);
   }
+  const { visitorId, attribution } = readJourneyContext();
+  if (visitorId) payload.visitorId = visitorId;
+  if (attribution) payload.attribution = attribution;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   fetch(`${base}/blog-mql`, {
