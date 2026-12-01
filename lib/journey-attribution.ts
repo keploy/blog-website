@@ -1,8 +1,26 @@
+const TOUCH_STRING_KEYS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'fbclid',
+  'gclid',
+  'fbc',
+  'landing_page',
+  'referrer',
+] as const;
+
+const MAX_VALUE_LENGTH = 500;
 const VISITOR_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
+export type JourneyTouch = Partial<Record<(typeof TOUCH_STRING_KEYS)[number], string>> & {
+  ts?: number;
+};
+
 export interface JourneyAttribution {
-  first?: Record<string, unknown>;
-  last?: Record<string, unknown>;
+  first?: JourneyTouch;
+  last?: JourneyTouch;
   fbp?: string;
 }
 
@@ -20,16 +38,28 @@ function readCookie(cookies: string, name: string): string | undefined {
   return undefined;
 }
 
-function asTouch(value: unknown): Record<string, unknown> | undefined {
+function asObject(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 }
 
+function asTouch(value: unknown): JourneyTouch | undefined {
+  const source = asObject(value);
+  if (!source) return undefined;
+  const touch: JourneyTouch = {};
+  for (const key of TOUCH_STRING_KEYS) {
+    const field = source[key];
+    if (typeof field === 'string') touch[key] = field.slice(0, MAX_VALUE_LENGTH);
+  }
+  if (Number.isSafeInteger(source.ts)) touch.ts = source.ts as number;
+  return Object.keys(touch).length > 0 ? touch : undefined;
+}
+
 function parseAttrCookie(raw: string | undefined): Record<string, unknown> | undefined {
   if (!raw) return undefined;
   try {
-    return asTouch(JSON.parse(decodeURIComponent(raw)));
+    return asObject(JSON.parse(decodeURIComponent(raw)));
   } catch {
     return undefined;
   }
@@ -49,7 +79,7 @@ export function readJourneyContext(
   if (first) attribution.first = first;
   if (last) attribution.last = last;
   const fbp = readCookie(cookies, '_fbp');
-  if (fbp) attribution.fbp = fbp.slice(0, 500);
+  if (fbp) attribution.fbp = fbp.slice(0, MAX_VALUE_LENGTH);
   if (Object.keys(attribution).length > 0) context.attribution = attribution;
 
   return context;
