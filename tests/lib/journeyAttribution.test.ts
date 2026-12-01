@@ -74,3 +74,48 @@ test("sendBlogLead omits journey fields when cookies are absent", () => {
   assert.equal("visitorId" in payload, false);
   assert.equal("attribution" in payload, false);
 });
+
+test("drops a visitor id that does not match the server pattern", () => {
+  assert.deepEqual(readJourneyContext(`kp_vid=${"a".repeat(65)}`), {});
+  assert.deepEqual(readJourneyContext("kp_vid=bad%20id"), {});
+  assert.deepEqual(readJourneyContext(`kp_vid=${"a".repeat(64)}`), { visitorId: "a".repeat(64) });
+});
+
+test("keeps only known touch fields and drops wrong types field by field", () => {
+  const touch = {
+    utm_source: "facebook",
+    utm_campaign: 123,
+    fbclid: "abc",
+    ts: "1700000000000",
+    extra: "x",
+    referrer: "r".repeat(600),
+  };
+  const raw = `kp_attr=${encodeURIComponent(JSON.stringify({ first: touch, last: { ts: 1.5 } }))}; _fbp=fb.1.1.2`;
+  assert.deepEqual(readJourneyContext(raw), {
+    attribution: {
+      first: { utm_source: "facebook", fbclid: "abc", referrer: "r".repeat(500) },
+      fbp: "fb.1.1.2",
+    },
+  });
+});
+
+test("sendBlogLead still sends the lead when reading cookies throws", () => {
+  process.env.NEXT_PUBLIC_TELEMETRY_URL = "https://telemetry.test";
+  g.document = {
+    get cookie(): string {
+      throw new Error("SecurityError");
+    },
+  };
+  let body: string | undefined;
+  g.fetch = (_url: string, init: { body: string }) => {
+    body = init.body;
+    return Promise.resolve({ ok: true });
+  };
+  assert.doesNotThrow(() =>
+    sendBlogLead({ email: "a@b.co", source: "newsletter", page: "/blog", recaptchaToken: "t" }),
+  );
+  const payload = JSON.parse(body as string);
+  assert.equal(payload.email, "a@b.co");
+  assert.equal("visitorId" in payload, false);
+  assert.equal("attribution" in payload, false);
+});
