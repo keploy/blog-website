@@ -305,6 +305,11 @@ module.exports = {
         destination: '/community/functional-testing-an-in-depth-overview',
         permanent: true,
       },
+      {
+        source: '/community/understanding-the-different-levels-of-the-software-testing-pyramid',
+        destination: '/community/testing-pyramid',
+        permanent: true,
+      },
     ]
   },
 }
