@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -475,7 +475,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-tools</loc>
-    <lastmod>2026-11-30</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/06/api_testing_tools_featured_image_v2-scaled.webp</image:loc>
@@ -753,7 +753,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/blue-green-deployment</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/blue-green-deployment-feature.webp</image:loc>
@@ -868,7 +868,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/canary-testing-a-comprehensive-guide-for-developers</loc>
-    <lastmod>2026-04-29</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2024/02/Canary-Testing-e1708416778307.webp</image:loc>
@@ -985,7 +985,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/complete-guide-to-ci-testing</loc>
-    <lastmod>2026-11-30</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/12/A-Complete-Guide-to-CI-Testing-Benefits-Tools-Workflow.webp</image:loc>
@@ -1178,7 +1178,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/deployment-automation</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/deployment-automation-feature.webp</image:loc>
@@ -1186,7 +1186,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/deployment-strategies</loc>
-    <lastmod>2026-11-24</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/deployment-strategies-feature.webp</image:loc>
@@ -1301,7 +1301,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/essential-functional-testing-tools-for-mobile-development</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/01/mobile.webp</image:loc>
@@ -2798,6 +2798,14 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/shadow-deployment</loc>
+    <lastmod>2026-12-02</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/shadow-deployment-feature.webp</image:loc>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/shift-left-vs-shift-right-testing</loc>
     <lastmod>2026-08-19</lastmod>
     <priority>0.70</priority>
@@ -3297,6 +3305,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/testing-pyramid</loc>
+    <lastmod>2026-12-02</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/Testing-Pyramid-Layers-Examples-and-How-to-Use-It.webp</image:loc>
+      <image:title>Testing Pyramid: Layers, Examples and How to Use It</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/testing-vs-debugging-prioritize-efficiently</loc>
     <lastmod>2025-01-21</lastmod>
     <priority>0.70</priority>
@@ -3325,7 +3342,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/the-game-of-shadow-testing-the-core-of-test-generation</loc>
-    <lastmod>2026-10-16</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2023/06/The-Game-of-Shadow-Testing-e1711086649127.webp</image:loc>
@@ -3782,7 +3799,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/unit-testing-vs-functional-testing</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-02</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/06/Unit-Testing-vs-Functional-Testing.webp</image:loc>
