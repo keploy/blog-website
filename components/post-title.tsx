@@ -4,7 +4,7 @@ export default function PostTitle({ children }: { children: string }) {
       .toLowerCase()
       .replace(/\b\w/g, (word) => word.toUpperCase());
   }
-  const finalString = toTitleCase(children);
+  const finalString = children;
   return (
     <h1
       style={{
