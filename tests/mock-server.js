@@ -24,6 +24,28 @@ const communityPosts = loadFixture('community-posts.json');
 const singlePost = loadFixture('single-post.json');
 const singleCommunityPost = loadFixture('single-community-post.json');
 
+// Two WordPress YouTube embed blocks, for tests/e2e/YouTubeEmbed.spec.ts. Only
+// reachable by its slug, so every other post page stays video-free.
+const VIDEO_POST_SLUG = 'youtube-embed-post';
+const youtubeEmbed = (id, query) =>
+    '<figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio">' +
+    `<div class="wp-block-embed__wrapper"><iframe title="Keploy demo ${id}" width="500" height="281" src="https://www.youtube.com/embed/${id}${query}" frameborder="0" allowfullscreen></iframe></div></figure>`;
+const videoPost = {
+    data: {
+        ...singlePost.data,
+        post: {
+            ...singlePost.data.post,
+            title: 'Keploy in Two Videos',
+            slug: VIDEO_POST_SLUG,
+            content:
+                '<h2>Record</h2><p>Watch Keploy record real traffic.</p>' +
+                youtubeEmbed('W6kh-TCUQH0', '?start=42&feature=oembed') +
+                '<h2>Replay</h2><p>Then replay it as tests.</p>' +
+                youtubeEmbed('Xc9wK2pLm3Q', '?feature=oembed'),
+        },
+    },
+};
+
 const communitySlugs = new Set(
     communityPosts.data.posts.edges.map(e => e.node.slug)
 );
@@ -237,6 +259,9 @@ function handleGraphQL(body) {
 
     if (query.includes('PostBySlug')) {
         const slug = variables.id || variables.slug || '';
+        if (slug === VIDEO_POST_SLUG) {
+            return videoPost;
+        }
         if (communitySlugs.has(slug)) {
             return singleCommunityPost;
         }
