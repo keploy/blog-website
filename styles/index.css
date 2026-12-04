@@ -206,6 +206,12 @@ figure.blog-video.alignfull {
   transform: translate(-50%, -50%) scale(1.1);
 }
 
+figure.blog-video .blog-video__frame > a.blog-video__play:focus-visible {
+  outline: 3px solid #f97316;
+  outline-offset: -3px;
+  border-radius: 0.75rem;
+}
+
 figure.blog-video > figcaption {
   margin: 0.75rem 0 0;
   text-align: center;
