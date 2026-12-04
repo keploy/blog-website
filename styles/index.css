@@ -139,6 +139,13 @@ figure.blog-video {
   width: 100%;
 }
 
+figure.blog-video.alignfull {
+  width: 100vw;
+  max-width: 100vw;
+  margin-left: -50vw;
+  margin-right: -50vw;
+}
+
 .blog-video .blog-video__frame {
   position: relative;
   aspect-ratio: 16 / 9;
