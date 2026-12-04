@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-03</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-03</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -1354,7 +1354,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/exploring-graphql-api-development</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-03</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2023/06/Exploring-GraphQL-e1710484822335.webp</image:loc>
@@ -1377,6 +1377,14 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/01/Faster-Testing-How-Modern-Teams-Ship-High-Quality-Software-Quickly.webp</image:loc>
       <image:title>Faster Testing: How Modern Teams Ship High-Quality Software Quickly</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/feature-flags</loc>
+    <lastmod>2026-12-03</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/feature-flags-feature.webp</image:loc>
     </image:image>
   </url>
   <url>
@@ -1898,7 +1906,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/integration-testing-a-comprehensive-guide</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2026-12-03</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/featured-integration-testing.webp</image:loc>
@@ -1943,7 +1951,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/introduction-to-rest-api-in-python</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-03</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/05/Introduction-to-REST-API-in-Python.webp</image:loc>
@@ -4114,7 +4122,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/what-is-api-testing</loc>
-    <lastmod>2026-09-09</lastmod>
+    <lastmod>2026-12-03</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/What-Is-API-Testing.webp</image:loc>
