@@ -176,7 +176,7 @@ The floating navbar is a mega-menu with multi-column dropdowns. The Technology a
 | **Code Editor** | CodeMirror + Dracula theme | `post-body.tsx` (syntax-highlighted code blocks), `json-diff-viewer.tsx` (interactive JSON comparison) |
 | **JSON Diffing** | json-diff-kit | `json-diff-viewer.tsx` |
 | **Lottie Animations** | @lottiefiles/react-lottie-player | `PageLoader.tsx` (loading animation) |
-| **UI Primitives** | Radix UI | `ui/sheet.tsx` |
+| **UI Primitives** | Radix UI | `ui/sheet.tsx`, `ui/button.tsx` |
 | **Icons** | Lucide React | navbar components |
 | **Icons** | React Icons | `post-body.tsx`, `more-stories.tsx`, `NotFoundPage.tsx`, `tagIcons.ts` |
 | **Date Formatting** | date-fns | `date.tsx` |
@@ -221,6 +221,11 @@ blog-website/
 │   ├── constants.ts        # Site-wide constants (OG image URL, etc.)
 │   └── utils/utils.ts      # Shared utility helpers (cn, classname merging)
 ├── config/
+│   ├── blog-redirects.js   # Permanent blog redirects, shared by next.config.js and the post link normalizer
+│   ├── content-modals.ts   # Content modal definitions and CTAs
+│   ├── gated-reports.ts    # Gated report placements inside posts
+│   ├── inline-promos.ts    # Inline promo card placements inside posts
+│   ├── keyword-tooltips.ts # Keyword tooltip content
 │   └── redirect.ts         # URL redirect mappings
 ├── hooks/                  # Custom React hooks
 │   ├── useGithubStars.tsx  # Fetches live GitHub star count
