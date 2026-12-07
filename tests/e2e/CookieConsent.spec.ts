@@ -92,7 +92,61 @@ async function interactAndScroll(page: Page): Promise<void> {
   await page.keyboard.press("ArrowDown");
 }
 
+async function assertPreferencesModalDisclosures(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const modalText = await dialog.innerText();
+  for (const expectedText of [
+    "Your preferences apply across keploy.io",
+    "Google Analytics (G-TLL6DW2H6N on main/tool pages; G-GYS09X6KHS on blog pages)",
+    "Microsoft Clarity",
+    "Convert",
+    "Keploy Session Telemetry (telemetry.keploy.io)",
+    "Keploy UI capture: masked session recording",
+    "Meta Pixel",
+    "LinkedIn Insight Tag",
+    "Apollo",
+    "RB2B",
+    "Vector",
+    "Chatwoot — support chat widget on keploy.io",
+    "Google Reader Revenue Manager — reader engagement tools on blog pages",
+    "Storylane — interactive product demo on keploy.io/plugins",
+    "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
+  ]) {
+    expect(modalText, `Preferences modal must disclose site-wide scope/tool: ${expectedText}`).toContain(expectedText);
+  }
+  const policyLink = dialog.locator('a[href="https://keploy.io/legal/cookie-policy"]');
+  await expect(policyLink).toBeVisible();
+  await expect(policyLink).toHaveAttribute("href", "https://keploy.io/legal/cookie-policy");
+}
+
 test.describe("blog-website cookie consent gating", () => {
+  test("unknown location (no geo or upstream header): fails closed to opt_in with zero trackers", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await (browser as Browser).newContext({
+      ...devices["Desktop Chrome"],
+      baseURL,
+    });
+    try {
+      const page = await context.newPage();
+      const guard = await attachTrackerGuard(page, baseURL!);
+
+      await page.goto("", { waitUntil: "load" });
+      await expect(page.getByTestId("cookie-banner")).toBeVisible();
+      const cookieStr = await page.evaluate(() => document.cookie);
+      expect(cookieStr).toContain("keploy_consent_mode=opt_in");
+      expect(cookieStr).not.toContain("keploy_consent_mode=opt_out");
+
+      await interactAndScroll(page);
+      await page.waitForTimeout(5500);
+      expect(guard.recorded, "zero tracker requests when geo header is absent").toEqual([]);
+      expect(guard.unmapped, "zero unmapped external requests when geo header is absent").toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
   test("EU header (DE): pre-consent and Reject All load zero trackers even after scrolling", async ({
     browser,
     baseURL,
@@ -188,18 +242,7 @@ test.describe("blog-website cookie consent gating", () => {
       await expect(footerBtn).toBeVisible();
       await footerBtn.click();
       await expect(page.getByRole("heading", { name: "Customize Consent Preferences" })).toBeVisible();
-      const modalText = await page.getByRole("dialog").innerText();
-      for (const expectedText of [
-        "Chatwoot — support chat widget on keploy.io",
-        "Google Reader Revenue Manager — reader engagement tools on blog pages",
-        "Storylane — interactive product demo on keploy.io/plugins",
-        "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
-        "applies across keploy.io",
-      ]) {
-        expect(modalText, `Preferences modal must disclose site-wide Functional tool/scope: ${expectedText}`).toContain(
-          expectedText
-        );
-      }
+      await assertPreferencesModalDisclosures(page);
 
       guard.recorded.length = 0;
       guard.unmapped.length = 0;
@@ -262,18 +305,7 @@ test.describe("blog-website cookie consent gating", () => {
       await expect(footerBtn).toBeVisible();
       await footerBtn.click();
       await expect(page.getByRole("heading", { name: "Customize Consent Preferences" })).toBeVisible();
-      const modalText = await page.getByRole("dialog").innerText();
-      for (const expectedText of [
-        "Chatwoot — support chat widget on keploy.io",
-        "Google Reader Revenue Manager — reader engagement tools on blog pages",
-        "Storylane — interactive product demo on keploy.io/plugins",
-        "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
-        "applies across keploy.io",
-      ]) {
-        expect(modalText, `Preferences modal must disclose site-wide Functional tool/scope: ${expectedText}`).toContain(
-          expectedText
-        );
-      }
+      await assertPreferencesModalDisclosures(page);
       await page.getByTestId("cookie-toggle-analytics").click();
       await page.getByRole("button", { name: "Save My Preferences" }).click();
 

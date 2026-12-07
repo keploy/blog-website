@@ -36,10 +36,11 @@ const COOKIE_CATEGORIES: readonly CookieCategoryItem[] = [
   {
     id: "analytics",
     title: "Analytics",
-    description: "Helps us understand how visitors use the Keploy blog and measure performance.",
+    description: "Helps us understand how visitors use keploy.io and test website improvements.",
     tools: [
-      "Google Analytics (G-GYS09X6KHS) — blog traffic and event measurement",
-      "Microsoft Clarity (jymj0ktwcp) — session heatmaps and interaction analytics (loads on first interaction)",
+      "Google Analytics (G-TLL6DW2H6N on main/tool pages; G-GYS09X6KHS on blog pages) — website traffic and event measurement",
+      "Microsoft Clarity (iu0391ggta on main/tool pages; jymj0ktwcp on blog pages) — session heatmaps and interaction analytics",
+      "Convert — A/B testing experiments on main pages (loads a few seconds after first interaction)",
       "Keploy Session Telemetry (telemetry.keploy.io) — first-party session analytics",
       "Keploy UI capture: masked session recording",
     ],
@@ -50,8 +51,11 @@ const COOKIE_CATEGORIES: readonly CookieCategoryItem[] = [
     description:
       "Used for advertising measurement, retargeting, and identifying the company or person visiting our website.",
     tools: [
+      "Meta Pixel — advertising measurement and retargeting",
       "LinkedIn Insight Tag — advertising measurement and LinkedIn retargeting",
       "Apollo — company and visitor identification",
+      "RB2B — company and visitor identification",
+      "Vector — company and visitor identification",
     ],
   },
   {
