@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -422,7 +422,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-mocking-tools</loc>
-    <lastmod>2026-11-13</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/api-mocking-tools-featured-1.webp</image:loc>
@@ -779,7 +779,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/bruno-api-testing</loc>
-    <lastmod>2026-09-16</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/09/bruno-api-testing-feature-3.webp</image:loc>
@@ -1041,6 +1041,14 @@
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/What-Is-a-Continuous-Integration-Server.webp</image:loc>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/continuous-integration-vs-delivery-vs-deployment</loc>
+    <lastmod>2026-12-07</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/Continuous-Integration-vs-Delivery-vs-Deployment.webp</image:loc>
     </image:image>
   </url>
   <url>
@@ -2656,7 +2664,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/reliability-testing-a-complete-guide</loc>
-    <lastmod>2026-09-09</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/07/Reliability-Testing-A-Complete-Guide.webp</image:loc>
@@ -2976,7 +2984,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/software-testing-basics</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/02/Software-Testing-Basics-Simplified-A-Guide-for-Beginners.webp</image:loc>
@@ -3017,6 +3025,15 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/11/3f0156a6-6354-42ad-864d-9030bc5c.webp</image:loc>
       <image:title>Speed Up Your Development Cycle With Feature Driven Development</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/spike-soak-scalability-testing</loc>
+    <lastmod>2026-12-05</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/l7-featured-spike-soak-scalability.webp</image:loc>
+      <image:title>Spike, soak and scalability testing shown as three load shapes: a burst, a long plateau and a staircase</image:title>
     </image:image>
   </url>
   <url>
