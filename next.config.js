@@ -310,6 +310,11 @@ module.exports = {
         destination: '/community/testing-pyramid',
         permanent: true,
       },
+      {
+        source: '/technology/understanding-the-different-levels-of-the-software-testing-pyramid',
+        destination: '/community/testing-pyramid',
+        permanent: true,
+      },
     ]
   },
 }
