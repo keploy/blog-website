@@ -10,6 +10,8 @@ import { trackAiReferral } from '@/utils/aiReferralTracker';
 import { ANNOUNCEMENT_ENABLED } from '../components/announcementConfig';
 import LinkedInInsightScript from '../components/LinkedInInsightScript';
 import KeployUICapture from '../components/KeployUICapture';
+import CookieBanner from '../components/CookieBanner';
+import { useCategoryConsent } from '../hooks/useCookieConsent';
 // Lazy + client-only: the bar is a non-critical global widget (often disabled
 // via ANNOUNCEMENT_ENABLED). Code-splitting it keeps Marquee + lucide icons out
 // of the shared _app bundle, and gating the render on ANNOUNCEMENT_ENABLED (a
@@ -55,6 +57,7 @@ const PageLoader = dynamic(() => import('../components/PageLoader'), {
 
 function MyApp({ Component, pageProps }: AppProps) {
   const [loading, setLoading] = useState(false);
+  const analyticsAllowed = useCategoryConsent("analytics");
   useEffect(() => {
     // Used for page transition
     const startLoader = () => {
@@ -74,10 +77,11 @@ function MyApp({ Component, pageProps }: AppProps) {
   }, []);
 
   useEffect(() => {
-    // Track AI referral only on initial landing — document.referrer
-    // doesn't change on SPA navigations, so re-firing would duplicate events.
+    if (!analyticsAllowed) return;
+    // Track AI referral only on initial landing when analytics consent is granted —
+    // document.referrer doesn't change on SPA navigations, so re-firing would duplicate events.
     trackAiReferral();
-  }, []);
+  }, [analyticsAllowed]);
 
   return (
     <div className={`${baloo2.variable} ${dmSans.variable} ${lexend.variable}`}>
@@ -92,13 +96,15 @@ function MyApp({ Component, pageProps }: AppProps) {
           --font-lexend: ${lexend.style.fontFamily};
         }
       `}</style>
-      <Script
-        id="keploy-telemetry-sdk"
-        src="https://telemetry.keploy.io/sessions/sdk.js"
-        data-endpoint="https://telemetry.keploy.io/sessions/collect"
-        data-source="blog"
-        strategy="lazyOnload"
-      />
+      {analyticsAllowed && (
+        <Script
+          id="keploy-telemetry-sdk"
+          src="https://telemetry.keploy.io/sessions/sdk.js"
+          data-endpoint="https://telemetry.keploy.io/sessions/collect"
+          data-source="blog"
+          strategy="lazyOnload"
+        />
+      )}
       {/* LinkedIn Insight Tag: retargeting audiences for the Keploy ad account.
           Same partner id as keploy.io and /docs; see the component for why. */}
       <LinkedInInsightScript />
@@ -106,6 +112,7 @@ function MyApp({ Component, pageProps }: AppProps) {
       <KeployUICapture />
       {ANNOUNCEMENT_ENABLED && <Announcements />}
       {loading ? <PageLoader /> : <Component {...pageProps} />}
+      <CookieBanner />
     </div>
   );
 }

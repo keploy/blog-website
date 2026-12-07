@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useCategoryConsent } from '../hooks/useCookieConsent';
 
 /*
  * keploy.io/blog recorded with Keploy's own UI capture, in its strictest form.
@@ -33,7 +34,10 @@ type IdleWindow = Window & {
 };
 
 export default function KeployUICapture(): null {
+  const analyticsAllowed = useCategoryConsent('analytics');
+
   useEffect(() => {
+    if (!analyticsAllowed) return undefined;
     const apiKey = process.env.NEXT_PUBLIC_KEPLOY_UI_CAPTURE_API_KEY ?? '';
     if (!apiKey) return undefined;
     const endpoint = process.env.NEXT_PUBLIC_KEPLOY_UI_CAPTURE_ENDPOINT || DEFAULT_UI_CAPTURE_ENDPOINT;
@@ -77,6 +81,6 @@ export default function KeployUICapture(): null {
       if (timer !== undefined) window.clearTimeout(timer);
       stop?.();
     };
-  }, []);
+  }, [analyticsAllowed]);
   return null;
 }

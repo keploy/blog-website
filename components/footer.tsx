@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { S3_ASSET_BASE } from "../lib/constants";
+import { OPEN_COOKIE_PREFERENCES_EVENT } from "../lib/cookie-consent";
 
 // Served from S3 (see S3_ASSET_BASE) instead of static imports.
 const sideBySideSvg = `${S3_ASSET_BASE}/images/sidebyside-transparent.svg`;
@@ -174,6 +175,22 @@ export default function Footer() {
                       </Link>
                     </li>
                   ))}
+                  {section?.title === "Company" && (
+                    <li>
+                      <button
+                        type="button"
+                        data-testid="footer-cookie-settings"
+                        onClick={() => {
+                          if (typeof window !== "undefined") {
+                            window.dispatchEvent(new Event(OPEN_COOKIE_PREFERENCES_EVENT));
+                          }
+                        }}
+                        className="text-sm text-gray-500 hover:text-gray-900 transition-colors"
+                      >
+                        Cookie settings
+                      </button>
+                    </li>
+                  )}
                 </ul>
               </div>
             ))}

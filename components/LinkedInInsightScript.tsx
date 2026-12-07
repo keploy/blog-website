@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import Router from "next/router";
 import Script from "next/script";
+import { useCategoryConsent } from "../hooks/useCookieConsent";
 
 // LinkedIn Insight Tag (website retargeting + conversion tracking).
 //
@@ -67,7 +68,8 @@ function LinkedInInsightRouteTracker() {
 const VERCEL_ENV = process.env.NEXT_PUBLIC_VERCEL_ENV;
 
 export default function LinkedInInsightScript() {
-  if (process.env.NODE_ENV !== "production") return null;
+  const allowed = useCategoryConsent("marketing");
+  if (process.env.NODE_ENV !== "production" || !allowed) return null;
   if (VERCEL_ENV === "preview" || VERCEL_ENV === "development") return null;
 
   return (

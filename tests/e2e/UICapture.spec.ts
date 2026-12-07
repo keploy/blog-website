@@ -24,7 +24,10 @@ const test = base.extend<{ marker: string }>({
   marker: async ({}, use, testInfo) => use(markerOf(testInfo)),
   userAgent: async ({}, use, testInfo) => use(`Mozilla/5.0 (X11; Linux x86_64) ${markerOf(testInfo)}`),
 });
-test.use({ viewport: { width: 1600, height: 1000 } });
+test.use({
+  viewport: { width: 1600, height: 1000 },
+  extraHTTPHeaders: { 'x-vercel-ip-country': 'US' },
+});
 // Hermetic: the page's third parties (GA, LinkedIn, Clarity, ...) are refused. They patch History and insertRule
 // themselves, which would blur what the SDK did, and an e2e run must not report page views to their accounts.
 test.beforeEach(async ({ context, baseURL }) => {
