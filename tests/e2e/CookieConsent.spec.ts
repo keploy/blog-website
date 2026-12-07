@@ -188,6 +188,18 @@ test.describe("blog-website cookie consent gating", () => {
       await expect(footerBtn).toBeVisible();
       await footerBtn.click();
       await expect(page.getByRole("heading", { name: "Customize Consent Preferences" })).toBeVisible();
+      const modalText = await page.getByRole("dialog").innerText();
+      for (const expectedText of [
+        "Chatwoot — support chat widget on keploy.io",
+        "Google Reader Revenue Manager — reader engagement tools on blog pages",
+        "Storylane — interactive product demo on keploy.io/plugins",
+        "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
+        "applies across keploy.io",
+      ]) {
+        expect(modalText, `Preferences modal must disclose site-wide Functional tool/scope: ${expectedText}`).toContain(
+          expectedText
+        );
+      }
 
       guard.recorded.length = 0;
       guard.unmapped.length = 0;
@@ -250,6 +262,18 @@ test.describe("blog-website cookie consent gating", () => {
       await expect(footerBtn).toBeVisible();
       await footerBtn.click();
       await expect(page.getByRole("heading", { name: "Customize Consent Preferences" })).toBeVisible();
+      const modalText = await page.getByRole("dialog").innerText();
+      for (const expectedText of [
+        "Chatwoot — support chat widget on keploy.io",
+        "Google Reader Revenue Manager — reader engagement tools on blog pages",
+        "Storylane — interactive product demo on keploy.io/plugins",
+        "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
+        "applies across keploy.io",
+      ]) {
+        expect(modalText, `Preferences modal must disclose site-wide Functional tool/scope: ${expectedText}`).toContain(
+          expectedText
+        );
+      }
       await page.getByTestId("cookie-toggle-analytics").click();
       await page.getByRole("button", { name: "Save My Preferences" }).click();
 
