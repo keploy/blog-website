@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -520,7 +520,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/automated-regression-testing</loc>
-    <lastmod>2026-10-29</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/Cover-Image-Automated-Regression-Testing.webp</image:loc>
@@ -627,7 +627,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/best-ci-tools-to-streamline-your-testing-workflow</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/01/Best-CI-Tools-to-Streamline-Your-Testing-Workflow.webp</image:loc>
@@ -931,7 +931,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/ci-pipeline</loc>
-    <lastmod>2026-11-30</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/What-Is-a-CI-Pipeline-Steps-Example-Best-Practices.webp</image:loc>
@@ -985,7 +985,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/complete-guide-to-ci-testing</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/12/A-Complete-Guide-to-CI-Testing-Benefits-Tools-Workflow.webp</image:loc>
@@ -1028,7 +1028,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/continuous-integration</loc>
-    <lastmod>2026-11-30</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/What-Is-Continuous-Integration.webp</image:loc>
@@ -1186,7 +1186,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/deployment-automation</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/deployment-automation-feature.webp</image:loc>
@@ -2199,7 +2199,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/mastering-the-redo-shortcut-key-a-guide-for-efficient-workflows</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2024/12/keploy_92635_redo_shortcut_key_add_tech_guy_using_ctrl__Y_on__2c8fbd03-757f-4d7f-901d-83e060f45e2b_2.webp</image:loc>
@@ -2628,7 +2628,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/regression-testing-an-introductory-guide</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/03/Regression-Testing-Guide-Tools-Best-Practices.webp</image:loc>
@@ -2709,7 +2709,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/retesting-in-software-testing</loc>
-    <lastmod>2026-10-26</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/Retesting-in-Software-Testing-Cover-Image.webp</image:loc>
@@ -3331,7 +3331,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/testing-pyramid</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/Testing-Pyramid-Layers-Examples-and-How-to-Use-It.webp</image:loc>
@@ -3850,6 +3850,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/using-claude-to-automate-regression-testing</loc>
+    <lastmod>2026-12-08</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/000383c7-bce9-460c-897f-253ad63c6dd7.webp</image:loc>
+      <image:title>Using Claude to Automate Regression Testing</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/using-ebpf-for-tracing-go-function-arguments-in-production</loc>
     <lastmod>2026-08-18</lastmod>
     <priority>0.70</priority>
@@ -3923,7 +3932,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/visual-regression-testing</loc>
-    <lastmod>2026-10-26</lastmod>
+    <lastmod>2026-12-08</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/Catch-UI-Issues-with-Visual-Regression-Testing.webp</image:loc>
