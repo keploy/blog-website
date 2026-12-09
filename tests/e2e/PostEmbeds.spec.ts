@@ -97,6 +97,15 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
       'src',
       'https://www.youtube-nocookie.com/embed/PUgwmeYPKR4?autoplay=1&rel=0&start=15',
     );
+    await expect
+      .poll(() =>
+        thirdPartyEmbedRequests.some((url) =>
+          url.startsWith(
+            'https://www.youtube-nocookie.com/embed/PUgwmeYPKR4?autoplay=1&rel=0&start=15',
+          ),
+        ),
+      )
+      .toBe(true);
     expect(youtubeCookieDomainRequests).toEqual([]);
   });
 });

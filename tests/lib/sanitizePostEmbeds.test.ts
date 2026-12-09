@@ -17,6 +17,7 @@ import {
 } from "../../lib/sanitize-post-embeds";
 import {
   runEmbedSmokeChecks,
+  validatePlaywrightWorkflowWiring,
   validatePostBodyEmbedWiring,
 } from "../../scripts/validate-post-embeds";
 
@@ -293,6 +294,106 @@ test("falls back to safe external link for non-video YouTube URLs and supports d
   assert.match(unquotedOut, /data-keploy-yt-embed="PUgwmeYPKR4"/);
 });
 
+test("blocks HTML5 abrupt and --!> comment-splitting iframe bypasses", () => {
+  const cases = [
+    {
+      name: "abrupt <!-->",
+      html: '<!--><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
+    },
+    {
+      name: "abrupt <!--->",
+      html: '<!---><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
+    },
+    {
+      name: "--!> comment close before Gutenberg closing comment",
+      html: '<!-- wp:html --!><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- /wp:html -->',
+    },
+  ];
+
+  for (const tc of cases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(/<iframe\b/i.test(out), false, `${tc.name}: must rewrite iframe`);
+    assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/, tc.name);
+  }
+});
+
+test("handles unpaired quotes and apostrophes in iframe attributes without bypass or prose loss", () => {
+  const apostropheInUnquoted =
+    '<iframe title=Keploy\'s src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+  const outUnquoted = sanitizePostEmbeds(apostropheInUnquoted);
+  assert.equal(/<iframe\b/i.test(outUnquoted), false, "unquoted apostrophe: must remove raw iframe");
+  assert.match(outUnquoted, /data-keploy-yt-embed="PUgwmeYPKR4"/, "unquoted apostrophe: must rewrite YouTube embed");
+  assert.match(outUnquoted, /data-keploy-yt-title="Keploy&#39;s"/, "unquoted apostrophe: must preserve full unquoted title");
+
+  const malformedDoubleQuote =
+    '<iframe title="unclosed src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Keep trailing prose.</p>';
+  const outMalformed = sanitizePostEmbeds(malformedDoubleQuote);
+  assert.equal(/<iframe\b/i.test(outMalformed), false, "malformed quote: must fail closed with zero raw iframes");
+  assert.match(outMalformed, /<p>Keep trailing prose\.<\/p>/, "malformed quote: must preserve trailing prose");
+
+  const apostropheWithFollowingProse =
+    '<iframe title=Keploy\'s src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Don\'t miss this paragraph.</p>';
+  const outProse = sanitizePostEmbeds(apostropheWithFollowingProse);
+  assert.equal(/<iframe\b/i.test(outProse), false, "unquoted apostrophe + prose: must remove raw iframe");
+  assert.match(outProse, /data-keploy-yt-embed="PUgwmeYPKR4"/, "unquoted apostrophe + prose: must rewrite YouTube embed");
+  assert.match(
+    outProse,
+    /<p>Don't miss this paragraph\.<\/p>/,
+    "unquoted apostrophe + prose: must preserve following paragraph containing apostrophe",
+  );
+});
+
+test("tokenizes attributes sequentially so src= inside other attributes cannot hijack src", () => {
+  const html =
+    '<iframe title="Check src=\'https://evil.example/phish\'" src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+  const out = sanitizePostEmbeds(html);
+
+  assert.equal(/<iframe\b/i.test(out), false);
+  assert.equal(/href="https:\/\/evil\.example/i.test(out), false, "must not emit phish link");
+  assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/, "must use real src attribute");
+
+  const slashAttr = '<iframe/src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+  const outSlash = sanitizePostEmbeds(slashAttr);
+  assert.equal(/<iframe\b/i.test(outSlash), false);
+  assert.match(outSlash, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+
+  const dupSrc =
+    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4" src="https://evil.example/second"></iframe>';
+  const outDup = sanitizePostEmbeds(dupSrc);
+  assert.equal(/<iframe\b/i.test(outDup), false);
+  assert.match(outDup, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+  assert.equal(/evil\.example/i.test(outDup), false);
+});
+
+test("rejects non-safe-integer start seconds in extractYouTubeEmbedInfo", () => {
+  const info = extractYouTubeEmbedInfo(
+    "https://www.youtube.com/embed/PUgwmeYPKR4?start=9999999999999999999999",
+  );
+  assert.deepEqual(info, { videoId: "PUgwmeYPKR4" });
+
+  const infoHms = extractYouTubeEmbedInfo(
+    "https://www.youtube.com/embed/PUgwmeYPKR4?t=9999999999999999999h",
+  );
+  assert.deepEqual(infoHms, { videoId: "PUgwmeYPKR4" });
+});
+
+test("static guard verifies playwright workflow invokes validate:embeds and test:unit", () => {
+  const workflowPath = path.resolve(__dirname, "../../.github/workflows/playwright.yml");
+  const workflowYaml = fs.readFileSync(workflowPath, "utf8");
+
+  assert.deepEqual(validatePlaywrightWorkflowWiring(workflowYaml), []);
+
+  const withoutValidateEmbeds = workflowYaml.replace(
+    /^\s*run:\s*npm\s+run\s+validate:embeds\b.*$/m,
+    "        run: echo skipped",
+  );
+  assert.notEqual(withoutValidateEmbeds, workflowYaml);
+  assert.ok(
+    validatePlaywrightWorkflowWiring(withoutValidateEmbeds).length > 0,
+    "guard must reject workflow missing npm run validate:embeds",
+  );
+});
+
 test("static guard verifies components/post-body.tsx routes HTML through sanitizePostEmbeds before dangerouslySetInnerHTML", () => {
   const postBodyPath = path.resolve(__dirname, "../../components/post-body.tsx");
   const source = fs.readFileSync(postBodyPath, "utf8");
@@ -304,4 +405,37 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
   const unguarded = source.replace(/sanitizePostEmbeds\s*\(/g, "identity(");
   const errors = validatePostBodyEmbedWiring(unguarded);
   assert.ok(errors.length > 0, "guard must reject post-body.tsx without sanitizePostEmbeds()");
+
+  // Negative check: guard must fail if sanitizePostEmbeds return value is discarded
+  const discarded = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "sanitizePostEmbeds(initialReplacedContent);",
+  );
+  assert.notEqual(discarded, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(discarded).length > 0,
+    "guard must reject discarded sanitizePostEmbeds() return value",
+  );
+
+  // Negative check: guard must fail if sanitizePostEmbeds result is assigned to an unused variable
+  const unusedBinding = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "const unusedSanitized = sanitizePostEmbeds(initialReplacedContent);",
+  );
+  assert.notEqual(unusedBinding, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(unusedBinding).length > 0,
+    "guard must reject sanitizePostEmbeds() assigned to an unreturned variable",
+  );
+
+  // Negative check: guard must fail if an indirect dangerouslySetInnerHTML={obj} is added
+  const indirect = source.replace(
+    "dangerouslySetInnerHTML={{ __html: beforeAndBlock }}",
+    "dangerouslySetInnerHTML={rawHtmlObj}",
+  );
+  assert.notEqual(indirect, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(indirect).length > 0,
+    "guard must reject indirect dangerouslySetInnerHTML expression",
+  );
 });
