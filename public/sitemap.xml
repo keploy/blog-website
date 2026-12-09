@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -520,7 +520,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/automated-regression-testing</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/Cover-Image-Automated-Regression-Testing.webp</image:loc>
@@ -1128,6 +1128,15 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/Data-Driven-Testing.webp</image:loc>
       <image:title>Data Driven Testing</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/database-performance-testing</loc>
+    <lastmod>2026-12-05</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/l12-featured-database-performance-testing.webp</image:loc>
+      <image:title>Database performance testing: query latency, connection pool, lock waits and throughput</image:title>
     </image:image>
   </url>
   <url>
@@ -2628,7 +2637,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/regression-testing-an-introductory-guide</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/03/Regression-Testing-Guide-Tools-Best-Practices.webp</image:loc>
@@ -2807,7 +2816,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/service-virtualization-tools</loc>
-    <lastmod>2026-10-16</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/10-Best-Service-Virtualization-Tools-in-2026-Compared-by-Use-Case.webp</image:loc>
@@ -3796,15 +3805,6 @@
     </image:image>
   </url>
   <url>
-    <loc>https://keploy.io/blog/community/understanding-the-different-levels-of-the-software-testing-pyramid</loc>
-    <lastmod>2026-04-29</lastmod>
-    <priority>0.70</priority>
-    <image:image>
-      <image:loc>https://wp.keploy.io/wp-content/uploads/2024/05/Understanding-the-different-levels-of-the-Software-Testing-Pyramid-1-e1721305001528.webp</image:loc>
-      <image:title>All about Software Testing Pyramid and how it&apos;s important in software testing, and about Unit Testing, Integration Testing and E2E Testing.</image:title>
-    </image:image>
-  </url>
-  <url>
     <loc>https://keploy.io/blog/community/unit-testing-in-python</loc>
     <lastmod>2026-04-29</lastmod>
     <priority>0.70</priority>
@@ -4094,7 +4094,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/what-is-agile-testing</loc>
-    <lastmod>2026-09-30</lastmod>
+    <lastmod>2026-12-09</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/05/Agile-Testing-Best-Practices-for-Faster-Higher‑Quality-Releases.webp</image:loc>
