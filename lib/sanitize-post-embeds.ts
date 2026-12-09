@@ -6,10 +6,12 @@
  * user interaction or consent, while CSP-blocked iframes like CodePen render as
  * broken frames.
  *
- * sanitizePostEmbeds() parses CMS HTML with parse5 (WHATWG HTML5 parser and
- * serializer) synchronously before SSR/hydration so initial HTML contains ZERO
- * <iframe> tags across normal HTML, <template> fragments, <noscript> blocks,
- * and <svg>/<math> foreign-content integration points:
+ * sanitizePostEmbeds() runs a bounded fixed-point sanitization loop using
+ * parse5 (WHATWG HTML5 parser and serializer) over BOTH scriptingEnabled: true
+ * and scriptingEnabled: false synchronously before SSR/hydration so initial
+ * HTML contains ZERO <iframe> tags across JS-enabled and JS-disabled browsers,
+ * <template> fragments, <noscript> blocks, and <svg>/<math> foreign-content
+ * integration points, and is guaranteed idempotent:
  *   - YouTube iframes become a click-to-play preview card whose Play button
  *     mounts a youtube-nocookie.com iframe ONLY on user click, paired with a
  *     plain "Watch on YouTube" fallback link.
@@ -26,6 +28,7 @@ type Template = DefaultTreeAdapterMap["template"];
 type TextNode = DefaultTreeAdapterMap["textNode"];
 
 const HTML_NS = "http://www.w3.org/1999/xhtml";
+const MAX_SANITIZE_PASSES = 6;
 
 const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -285,6 +288,72 @@ function rewriteIframeFromAttrs(attrs: Map<string, string>): string {
   return renderExternalEmbedFallback(src, false);
 }
 
+/**
+ * Prevents serialized inner <noscript> HTML (for example an attribute value
+ * decoded from `&lt;/noscript&gt;`) from closing the enclosing <noscript>
+ * rawtext element when scripting is enabled.
+ */
+function neutralizeNoscriptCloseTag(serializedInner: string): string {
+  return serializedInner.replace(/<\/(noscript)/gi, "&lt;/$1");
+}
+
+function fragmentHasHtmlIframe(
+  parent: ParentNode,
+  scriptingEnabled: boolean,
+): boolean {
+  const children = parent.childNodes;
+  for (let idx = 0; idx < children.length; idx++) {
+    const node = children[idx];
+    if (!isElementNode(node)) continue;
+
+    if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) {
+      return true;
+    }
+
+    if (node.tagName === "template" && node.namespaceURI === HTML_NS) {
+      const tpl = node as Template;
+      if (tpl.content && fragmentHasHtmlIframe(tpl.content, false)) {
+        return true;
+      }
+      if (node.childNodes && fragmentHasHtmlIframe(node, false)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (node.tagName === "noscript" && node.namespaceURI === HTML_NS) {
+      if (
+        scriptingEnabled &&
+        node.childNodes.length > 0 &&
+        node.childNodes.every(isTextNode)
+      ) {
+        const rawText = node.childNodes.map((n) => n.value).join("");
+        if (/iframe/i.test(rawText)) {
+          const innerFrag = parseFragment(rawText, { scriptingEnabled: false });
+          if (fragmentHasHtmlIframe(innerFrag, false)) {
+            return true;
+          }
+        }
+      } else if (
+        node.childNodes.length > 0 &&
+        fragmentHasHtmlIframe(node, scriptingEnabled)
+      ) {
+        return true;
+      }
+      continue;
+    }
+
+    if (
+      node.childNodes &&
+      node.childNodes.length > 0 &&
+      fragmentHasHtmlIframe(node, scriptingEnabled)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizeFragmentNodes(
   parent: ParentNode,
   scriptingEnabled: boolean,
@@ -330,7 +399,8 @@ function sanitizeFragmentNodes(
 
     // With scriptingEnabled=true, HTML5 parses <noscript> children as a raw
     // text node. Re-parse that text with scriptingEnabled=false so no-JS
-    // browsers also receive sanitized placeholders without double-escaping.
+    // browsers also receive sanitized placeholders, and neutralize any
+    // </noscript sequence so decoded attribute values cannot break out.
     if (node.tagName === "noscript" && node.namespaceURI === HTML_NS) {
       if (
         scriptingEnabled &&
@@ -341,10 +411,11 @@ function sanitizeFragmentNodes(
         if (/iframe/i.test(rawText)) {
           const innerFrag = parseFragment(rawText, { scriptingEnabled: false });
           if (sanitizeFragmentNodes(innerFrag, false)) {
+            const safeInner = neutralizeNoscriptCloseTag(serialize(innerFrag));
             node.childNodes = [
               {
                 nodeName: "#text",
-                value: serialize(innerFrag),
+                value: safeInner,
                 parentNode: node,
               } as TextNode,
             ];
@@ -371,19 +442,46 @@ function sanitizeFragmentNodes(
 }
 
 /**
- * Rewrites every <iframe> in CMS HTML so zero raw iframes reach SSR or first paint.
+ * Rewrites every <iframe> in CMS HTML to a fixed point across both JS-enabled
+ * and JS-disabled HTML5 parsing so zero raw iframes reach SSR or first paint.
  */
 export function sanitizePostEmbeds(html: string): string {
   if (!html || !/iframe/i.test(html)) {
     return html;
   }
 
-  const fragment = parseFragment(html, { scriptingEnabled: true });
-  const changed = sanitizeFragmentNodes(fragment, true);
-  if (!changed) {
-    return html;
+  let current = html;
+
+  for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass++) {
+    let passChanged = false;
+
+    const fragOn = parseFragment(current, { scriptingEnabled: true });
+    if (sanitizeFragmentNodes(fragOn, true)) {
+      current = serialize(fragOn);
+      passChanged = true;
+    }
+
+    const fragOff = parseFragment(current, { scriptingEnabled: false });
+    if (sanitizeFragmentNodes(fragOff, false)) {
+      current = serialize(fragOff);
+      passChanged = true;
+    }
+
+    if (!passChanged) {
+      return current;
+    }
   }
-  return serialize(fragment);
+
+  // Fail closed if an adversarial roundtrip still leaves any <iframe> after
+  // MAX_SANITIZE_PASSES iterations under either scripting mode.
+  const stillHasIframe =
+    fragmentHasHtmlIframe(parseFragment(current, { scriptingEnabled: true }), true) ||
+    fragmentHasHtmlIframe(parseFragment(current, { scriptingEnabled: false }), false);
+  if (stillHasIframe) {
+    return current.replace(/<(\/?iframe\b)/gi, "&lt;$1");
+  }
+
+  return current;
 }
 
 /**

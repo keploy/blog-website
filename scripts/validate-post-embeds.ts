@@ -44,6 +44,27 @@ function isEmptyStringLiteral(expr: ts.Expression): boolean {
   );
 }
 
+function isAssignmentOperatorKind(kind: ts.SyntaxKind): boolean {
+  return (
+    kind >= ts.SyntaxKind.FirstAssignment &&
+    kind <= ts.SyntaxKind.LastAssignment
+  );
+}
+
+function collectBindingIdentifiers(name: ts.BindingName, out: string[]): void {
+  if (ts.isIdentifier(name)) {
+    out.push(name.text);
+    return;
+  }
+  if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+    for (const el of name.elements) {
+      if (ts.isBindingElement(el)) {
+        collectBindingIdentifiers(el.name, out);
+      }
+    }
+  }
+}
+
 function isAllowedDangerousHtmlExpr(
   expr: ts.Expression,
   sanitizeLocalName: string | null,
@@ -147,15 +168,46 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
     return errors;
   }
 
-  // 3. Find replacedContent = useMemo(() => { ... }) inside PostBody and verify
-  //    a real CallExpression to sanitizePostEmbeds(...) produces the returned value.
+  const protectedNames = new Set<string>();
+  if (sanitizeLocalName) protectedNames.add(sanitizeLocalName);
+  if (mountLocalName) protectedNames.add(mountLocalName);
+
+  // 3. Walk PostBody AST: locate replacedContent = useMemo(...), check shadowing,
+  //    dangerouslySetInnerHTML JSX attributes, mountYouTubeEmbed calls, and selectors.
   let replacedMemoBody: ts.Block | null = null;
   let foundMountCall = false;
   let foundYtTriggerSelector = false;
   let foundStaticYoutubeEmbed = false;
   let dangerousCount = 0;
 
+  const checkShadowing = (name: ts.BindingName) => {
+    const ids: string[] = [];
+    collectBindingIdentifiers(name, ids);
+    for (const id of ids) {
+      if (protectedNames.has(id)) {
+        errors.push(
+          `components/post-body.tsx locally shadows imported "${id}" inside PostBody`,
+        );
+      }
+    }
+  };
+
   const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node)) {
+      checkShadowing(node.name);
+    } else if (ts.isParameter(node)) {
+      checkShadowing(node.name);
+    } else if (
+      (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+      node !== postBodyFunc &&
+      node.name &&
+      protectedNames.has(node.name.text)
+    ) {
+      errors.push(
+        `components/post-body.tsx locally shadows imported "${node.name.text}" inside PostBody`,
+      );
+    }
+
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
@@ -239,6 +291,10 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
 
   visit(postBodyFunc);
 
+  // 4. Verify every control-flow path inside replacedContent's useMemo body
+  //    routes non-empty returns through sanitizePostEmbeds(...) and cannot
+  //    invalidate/overwrite the sanitized variable via nested blocks or
+  //    compound assignments (+=, ||=, &&=, ??=, etc.).
   if (!replacedMemoBody) {
     errors.push(
       "components/post-body.tsx must compute replacedContent synchronously inside useMemo(() => { ... })",
@@ -247,11 +303,64 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
     const sanitizedVars = new Set<string>();
     let foundSanitizedReturn = false;
 
+    const validateReturnNode = (retStmt: ts.ReturnStatement) => {
+      if (!retStmt.expression) {
+        errors.push(
+          "components/post-body.tsx replacedContent contains bare return without sanitized HTML",
+        );
+        return;
+      }
+      if (isEmptyStringLiteral(retStmt.expression)) {
+        return;
+      }
+      const retExpr = unwrapParens(retStmt.expression);
+      const isDirect = isCallToIdentifier(retExpr, sanitizeLocalName!);
+      const isSanitizedVar =
+        ts.isIdentifier(retExpr) && sanitizedVars.has(retExpr.text);
+      if (isDirect || isSanitizedVar) {
+        foundSanitizedReturn = true;
+      } else {
+        errors.push(
+          `components/post-body.tsx replacedContent returns "${retExpr.getText(sf)}" without assigning or returning sanitizePostEmbeds(...)`,
+        );
+      }
+    };
+
+    // Walk nested statements/expressions inside a top-level statement without
+    // descending into nested function/arrow closures (whose returns belong to
+    // those inner callbacks, not replacedContent).
+    const walkNestedFlow = (node: ts.Node) => {
+      if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
+        return;
+      }
+      if (ts.isReturnStatement(node)) {
+        validateReturnNode(node);
+        return;
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        isAssignmentOperatorKind(node.operatorToken.kind) &&
+        ts.isIdentifier(node.left)
+      ) {
+        // Any nested or compound assignment to a tracked variable invalidates
+        // its sanitized status unless it's a direct unconditional top-level `=`
+        // handled in the outer statement loop.
+        sanitizedVars.delete(node.left.text);
+      }
+      ts.forEachChild(node, walkNestedFlow);
+    };
+
     for (const stmt of (replacedMemoBody as ts.Block).statements) {
       if (ts.isVariableStatement(stmt)) {
         for (const decl of stmt.declarationList.declarations) {
+          if (decl.initializer) {
+            walkNestedFlow(decl.initializer);
+          }
           if (!ts.isIdentifier(decl.name)) continue;
-          if (decl.initializer && isCallToIdentifier(decl.initializer, sanitizeLocalName)) {
+          if (
+            decl.initializer &&
+            isCallToIdentifier(decl.initializer, sanitizeLocalName)
+          ) {
             sanitizedVars.add(decl.name.text);
           } else {
             sanitizedVars.delete(decl.name.text);
@@ -260,30 +369,23 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
       } else if (
         ts.isExpressionStatement(stmt) &&
         ts.isBinaryExpression(stmt.expression) &&
-        stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        isAssignmentOperatorKind(stmt.expression.operatorToken.kind) &&
         ts.isIdentifier(stmt.expression.left)
       ) {
+        walkNestedFlow(stmt.expression.right);
         const target = stmt.expression.left.text;
-        if (isCallToIdentifier(stmt.expression.right, sanitizeLocalName)) {
+        if (
+          stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          isCallToIdentifier(stmt.expression.right, sanitizeLocalName)
+        ) {
           sanitizedVars.add(target);
         } else {
           sanitizedVars.delete(target);
         }
-      } else if (ts.isReturnStatement(stmt) && stmt.expression) {
-        if (isEmptyStringLiteral(stmt.expression)) {
-          continue;
-        }
-        const retExpr = unwrapParens(stmt.expression);
-        const isDirect = isCallToIdentifier(retExpr, sanitizeLocalName);
-        const isSanitizedVar =
-          ts.isIdentifier(retExpr) && sanitizedVars.has(retExpr.text);
-        if (isDirect || isSanitizedVar) {
-          foundSanitizedReturn = true;
-        } else {
-          errors.push(
-            `components/post-body.tsx replacedContent returns "${retExpr.getText(sf)}" without assigning or returning sanitizePostEmbeds(...)`,
-          );
-        }
+      } else if (ts.isReturnStatement(stmt)) {
+        validateReturnNode(stmt);
+      } else {
+        walkNestedFlow(stmt);
       }
     }
 
@@ -374,6 +476,9 @@ export function runEmbedSmokeChecks(): string[] {
     '<noscript><!--</noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
     '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></noscript>',
     '<math><style/></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p title="&lt;/noscript&gt;&lt;iframe src=\'https://www.youtube.com/embed/PUgwmeYPKR4\'&gt;&lt;/iframe&gt;"></p></noscript>',
+    '<noscript><a title="</noscript><!--"></a><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
+    '<iframe src="https://example.org/a"></iframe><form><math><mtext></form><form><mglyph><style></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
   ];
 
   for (const sample of samples) {
@@ -383,6 +488,9 @@ export function runEmbedSmokeChecks(): string[] {
       fragmentContainsHtmlIframe(out, false)
     ) {
       errors.push(`sanitizePostEmbeds left a raw <iframe> for sample: ${sample}`);
+    }
+    if (sanitizePostEmbeds(out) !== out) {
+      errors.push(`sanitizePostEmbeds is not idempotent for sample: ${sample}`);
     }
     if (/javascript:/i.test(out)) {
       errors.push(`sanitizePostEmbeds left a javascript: URI for sample: ${sample}`);

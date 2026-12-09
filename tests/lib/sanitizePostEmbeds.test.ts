@@ -578,6 +578,72 @@ test("handles HTML5 script double-escaped state, svg/math foreign content & CDAT
   }
 });
 
+test("prevents noscript mXSS breakout, JS-off scripting differentials, and form/math roundtrip mXSS with idempotence", () => {
+  const HTML_NS = "http://www.w3.org/1999/xhtml";
+  const countHtmlIframes = (markup: string, scriptingEnabled: boolean): number => {
+    const frag = parseFragment(markup, { scriptingEnabled });
+    let count = 0;
+    const walk = (node: any) => {
+      if (!node) return;
+      if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) count++;
+      if (node.tagName === "template" && node.namespaceURI === HTML_NS && node.content) {
+        walk(node.content);
+      }
+      if (Array.isArray(node.childNodes)) {
+        for (const c of node.childNodes) walk(c);
+      }
+    };
+    walk(frag);
+    return count;
+  };
+
+  const mxssCases = [
+    {
+      name: "noscript decoded attribute entity breakout",
+      html: `<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p title="&lt;/noscript&gt;&lt;iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'&gt;&lt;/iframe&gt;"></p></noscript>`,
+    },
+    {
+      name: "noscript stripped-iframe trigger attribute breakout",
+      html: `<noscript><iframe src="javascript:alert(1)"></iframe><img alt="&lt;/noscript&gt;&lt;iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'&gt;&lt;/iframe&gt;"></noscript>`,
+    },
+    {
+      name: "noscript mixed-case attribute breakout",
+      html: `<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p title="&lt;/NoScRiPt&gt;&lt;iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'&gt;&lt;/iframe&gt;"></p></noscript>`,
+    },
+    {
+      name: "noscript breakout inside svg title integration point",
+      html: `<svg><title><noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p title="&lt;/noscript&gt;&lt;iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'&gt;&lt;/iframe&gt;"></p></noscript></title></svg>`,
+    },
+    {
+      name: "form/math/mtext/mglyph/style roundtrip mXSS",
+      html: `<iframe src="https://example.org/a"></iframe><form><math><mtext></form><form><mglyph><style></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>`,
+    },
+    {
+      name: "noscript JS-off attribute comment differential",
+      html: `<noscript><a title="</noscript><!--"></a><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->`,
+    },
+    {
+      name: "noscript JS-off style comment differential",
+      html: `<noscript><style></noscript><!--</style><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->`,
+    },
+    {
+      name: "noscript JS-off textarea comment differential",
+      html: `<noscript><textarea></noscript><!--</textarea><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->`,
+    },
+    {
+      name: "noscript JS-off plaintext differential",
+      html: `<noscript><a title="</noscript><plaintext>"></a><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>`,
+    },
+  ];
+
+  for (const tc of mxssCases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(countHtmlIframes(out, true), 0, `${tc.name}: JS-on must have 0 iframes`);
+    assert.equal(countHtmlIframes(out, false), 0, `${tc.name}: JS-off must have 0 iframes`);
+    assert.equal(sanitizePostEmbeds(out), out, `${tc.name}: must be idempotent`);
+  }
+});
+
 test("static guard verifies components/post-body.tsx routes HTML through sanitizePostEmbeds before dangerouslySetInnerHTML", () => {
   const postBodyPath = path.resolve(__dirname, "../../components/post-body.tsx");
   const source = fs.readFileSync(postBodyPath, "utf8");
@@ -585,10 +651,76 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
   assert.deepEqual(validatePostBodyEmbedWiring(source), []);
   assert.deepEqual(runEmbedSmokeChecks(), []);
 
+  // Negative check: guard must fail if sanitizePostEmbeds import is missing
+  const missingImport = source.replace(
+    'import { sanitizePostEmbeds, mountYouTubeEmbed } from "../lib/sanitize-post-embeds";',
+    'import { mountYouTubeEmbed } from "../lib/sanitize-post-embeds";',
+  );
+  assert.notEqual(missingImport, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(missingImport).length > 0,
+    "guard must reject post-body.tsx missing sanitizePostEmbeds import",
+  );
+
   // Negative check: guard must fail if sanitizePostEmbeds call is removed
   const unguarded = source.replace(/sanitizePostEmbeds\s*\(/g, "identity(");
   const errors = validatePostBodyEmbedWiring(unguarded);
   assert.ok(errors.length > 0, "guard must reject post-body.tsx without sanitizePostEmbeds()");
+
+  // Negative check: guard must fail if replacedContent has no non-empty sanitized return
+  const noNonEmptyReturn = source.replace(
+    "return initialReplacedContent;",
+    "",
+  );
+  assert.notEqual(noNonEmptyReturn, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(noNonEmptyReturn).length > 0,
+    "guard must reject replacedContent without a non-empty sanitized return",
+  );
+
+  // Negative check: guard must fail if an early nested if-return bypasses sanitizePostEmbeds
+  const earlyIfReturn = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "if (content) return initialReplacedContent;\n    initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+  );
+  assert.notEqual(earlyIfReturn, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(earlyIfReturn).length > 0,
+    "guard must reject nested early return of unsanitized HTML",
+  );
+
+  // Negative check: guard must fail on compound assignment (+=) after sanitizePostEmbeds
+  const plusEqualsOverwrite = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);\n    initialReplacedContent += content;",
+  );
+  assert.notEqual(plusEqualsOverwrite, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(plusEqualsOverwrite).length > 0,
+    "guard must reject += mutation after sanitizePostEmbeds()",
+  );
+
+  // Negative check: guard must fail on nested if-block reassignment after sanitizePostEmbeds
+  const nestedIfOverwrite = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);\n    if (content) { initialReplacedContent = content; }",
+  );
+  assert.notEqual(nestedIfOverwrite, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(nestedIfOverwrite).length > 0,
+    "guard must reject nested if-block reassignment after sanitizePostEmbeds()",
+  );
+
+  // Negative check: guard must fail if a local declaration shadows sanitizePostEmbeds
+  const localShadow = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "const sanitizePostEmbeds = (s: string) => s;\n    initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+  );
+  assert.notEqual(localShadow, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(localShadow).length > 0,
+    "guard must reject local shadowing of sanitizePostEmbeds",
+  );
 
   // Negative check: guard must fail if sanitizePostEmbeds return value is discarded
   const discarded = source.replace(
