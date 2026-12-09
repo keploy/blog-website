@@ -12,26 +12,55 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Parses TypeScript/TSX source with the TypeScript compiler and strips all
+ * line, block, and JSX comments while preserving string, template, and regex
+ * literals so commented-out wiring can never satisfy the static guard.
+ */
+export function stripTsComments(source: string): string {
+  const sf = ts.createSourceFile(
+    "post-body.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX,
+  );
+  const printer = ts.createPrinter({ removeComments: true });
+  return printer.printFile(sf);
+}
 
 export function validatePostBodyEmbedWiring(source: string): string[] {
   const errors: string[] = [];
+  const code = stripTsComments(source);
 
-  if (!/import\s*\{[^}]*\bsanitizePostEmbeds\b[^}]*\}\s*from\s*["'][^"']*sanitize-post-embeds["']/.test(source)) {
+  if (!/import\s*\{[^}]*\bsanitizePostEmbeds\b[^}]*\}\s*from\s*["'][^"']*sanitize-post-embeds["']/.test(code)) {
     errors.push("components/post-body.tsx must import sanitizePostEmbeds from lib/sanitize-post-embeds");
   }
 
-  if (!/import\s*\{[^}]*\bmountYouTubeEmbed\b[^}]*\}\s*from\s*["'][^"']*sanitize-post-embeds["']/.test(source)) {
+  if (!/import\s*\{[^}]*\bmountYouTubeEmbed\b[^}]*\}\s*from\s*["'][^"']*sanitize-post-embeds["']/.test(code)) {
     errors.push("components/post-body.tsx must import mountYouTubeEmbed from lib/sanitize-post-embeds");
   }
 
-  const replacedContentStart = source.indexOf("const replacedContent = useMemo(");
-  const parsedPartsStart = source.indexOf("const { parts: parsedParts");
-  if (replacedContentStart === -1 || parsedPartsStart === -1 || replacedContentStart >= parsedPartsStart) {
+  const replacedContentMatch = /\bconst\s+replacedContent\s*=\s*useMemo\s*\(/.exec(code);
+  const parsedPartsMatch = /\bconst\s*\{\s*parts\s*:\s*parsedParts\b/.exec(code);
+  if (
+    !replacedContentMatch ||
+    !parsedPartsMatch ||
+    replacedContentMatch.index >= parsedPartsMatch.index
+  ) {
     errors.push("components/post-body.tsx structure changed: expected replacedContent before parsedParts");
   } else {
-    const replacedBlock = source.slice(replacedContentStart, parsedPartsStart);
-    const assignMatch = /\b([A-Za-z_$][\w$]*)\s*=\s*sanitizePostEmbeds\s*\(/.exec(replacedBlock);
+    const replacedBlock = code.slice(replacedContentMatch.index, parsedPartsMatch.index);
+    const assignMatch = /(?:^|[^A-Za-z0-9_$])([A-Za-z_$][\w$]*)\s*=\s*sanitizePostEmbeds\s*\(/.exec(
+      replacedBlock,
+    );
     const directReturnMatch = /\breturn\s+sanitizePostEmbeds\s*\(/.exec(replacedBlock);
 
     if (!assignMatch && !directReturnMatch) {
@@ -40,7 +69,9 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
       );
     } else if (assignMatch) {
       const targetVar = assignMatch[1];
-      const returnVarRe = new RegExp(`\\breturn\\s+${targetVar}\\s*;`);
+      const returnVarRe = new RegExp(
+        `(?:^|[^A-Za-z0-9_$])return\\s+${escapeRegExp(targetVar)}\\s*;`,
+      );
       if (!returnVarRe.test(replacedBlock)) {
         errors.push(
           `components/post-body.tsx assigns sanitizePostEmbeds(...) to "${targetVar}" but does not return "${targetVar}" from replacedContent`,
@@ -49,9 +80,9 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
     }
   }
 
-  const totalDangerousCount = (source.match(/\bdangerouslySetInnerHTML\b/g) || []).length;
+  const totalDangerousCount = (code.match(/\bdangerouslySetInnerHTML\b/g) || []).length;
   const inlineDangerousMatches =
-    source.match(/dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*([^}]+)\}\}/g) || [];
+    code.match(/dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*([^}]+)\}\}/g) || [];
   if (totalDangerousCount === 0) {
     errors.push("components/post-body.tsx has no dangerouslySetInnerHTML sites to verify");
   }
@@ -71,15 +102,15 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
     }
   }
 
-  if (!/mountYouTubeEmbed\s*\(/.test(source)) {
+  if (!/mountYouTubeEmbed\s*\(/.test(code)) {
     errors.push("components/post-body.tsx must wire mountYouTubeEmbed(...) for click-to-play YouTube embeds");
   }
 
-  if (!/data-keploy-yt-embed/.test(source)) {
+  if (!/data-keploy-yt-embed/.test(code)) {
     errors.push("components/post-body.tsx must delegate clicks on [data-keploy-yt-embed] triggers");
   }
 
-  if (/youtube\.com\/embed/i.test(source)) {
+  if (/youtube\.com\/embed/i.test(code)) {
     errors.push("components/post-body.tsx must not statically reference youtube.com/embed");
   }
 
@@ -111,6 +142,13 @@ export function runEmbedSmokeChecks(): string[] {
     '<iframe title=Keploy\'s src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Don\'t drop prose.</p>',
     '<iframe title="unclosed src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
     '<iframe title="Check src=\'https://evil.example/phish\'" src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<div title="<!--">Intro</div><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<style>.a::after{content:"<!--";}</style><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<script>const x = "<!--";</script><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<textarea><!--</textarea><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<!<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
+    '<?<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '</<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
   ];
 
   for (const sample of samples) {

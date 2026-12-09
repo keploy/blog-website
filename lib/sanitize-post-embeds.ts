@@ -33,6 +33,21 @@ const YOUTU_BE_HOSTS = new Set(["youtu.be", "www.youtu.be"]);
 // 11 ASCII letters, so reject it explicitly instead of treating it as a video ID.
 const RESERVED_YOUTUBE_SEGMENTS = new Set(["videoseries"]);
 
+// HTML5 rawtext, RCDATA, script, and plaintext elements whose content is NOT
+// tokenized as regular tags/comments until their matching closing tag (or EOF
+// for plaintext). Deliberately excludes <noscript> and <template> so embeds
+// inside them are still sanitized.
+const RAW_CONTENT_TAGS = new Set([
+  "style",
+  "script",
+  "textarea",
+  "title",
+  "xmp",
+  "noembed",
+  "noframes",
+  "plaintext",
+]);
+
 export interface YouTubeEmbedInfo {
   videoId: string;
   startSeconds?: string;
@@ -64,6 +79,12 @@ function isAsciiWhitespace(ch: string): boolean {
   return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f";
 }
 
+function isAsciiAlpha(ch: string | undefined): boolean {
+  if (!ch) return false;
+  const code = ch.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
 function isTagBoundary(ch: string | undefined): boolean {
   return ch === undefined || isAsciiWhitespace(ch) || ch === "/" || ch === ">";
 }
@@ -93,37 +114,53 @@ function findHtml5CommentEnd(html: string, start: number): number {
   return len;
 }
 
-interface ParsedIframeStartTag {
-  attrs: Map<string, string>;
+/**
+ * Advances past an HTML5 markup declaration or bogus comment (e.g. `<!...>`,
+ * `<?...>`, `</non-alpha...>`) to the next `>` (or EOF).
+ */
+function findBogusCommentEnd(html: string, start: number): number {
+  const gt = html.indexOf(">", start);
+  return gt === -1 ? html.length : gt + 1;
+}
+
+interface ScannedTag {
   end: number;
   selfClosing: boolean;
   closed: boolean;
 }
 
+interface ParsedIframeStartTag extends ScannedTag {
+  attrs: Map<string, string>;
+}
+
 /**
- * Sequential HTML5-aware start-tag attribute tokenizer for `<iframe...>`.
- * Enters quoted value mode ONLY immediately after `=`, terminates unquoted
- * values at ASCII whitespace or `>`, respects `/` as an attribute separator
- * when not followed by `>`, and applies first-occurrence-wins semantics.
+ * Sequential HTML5-aware tag/attribute scanner starting immediately after a tag
+ * name. Enters quoted value mode ONLY immediately after `=`, terminates unquoted
+ * values at ASCII whitespace or `>`, and respects `/` as an attribute separator
+ * when not followed by `>`. When `attrs` is provided, populates it with
+ * first-occurrence-wins decoded attribute values.
  */
-function parseIframeStartTag(html: string, start: number): ParsedIframeStartTag {
+function scanHtml5TagAttributes(
+  html: string,
+  startPos: number,
+  attrs?: Map<string, string>,
+): ScannedTag {
   const len = html.length;
-  const attrs = new Map<string, string>();
-  let pos = start + 7; // immediately after "<iframe"
+  let pos = startPos;
 
   while (pos < len) {
     while (pos < len && isAsciiWhitespace(html[pos])) pos++;
     if (pos >= len) {
-      return { attrs, end: len, selfClosing: false, closed: false };
+      return { end: len, selfClosing: false, closed: false };
     }
 
     const ch = html[pos];
     if (ch === ">") {
-      return { attrs, end: pos + 1, selfClosing: false, closed: true };
+      return { end: pos + 1, selfClosing: false, closed: true };
     }
     if (ch === "/") {
       if (html[pos + 1] === ">") {
-        return { attrs, end: pos + 2, selfClosing: true, closed: true };
+        return { end: pos + 2, selfClosing: true, closed: true };
       }
       pos++;
       continue;
@@ -139,7 +176,7 @@ function parseIframeStartTag(html: string, start: number): ParsedIframeStartTag 
     ) {
       pos++;
     }
-    const attrName = html.slice(nameStart, pos).toLowerCase();
+    const attrName = attrs ? html.slice(nameStart, pos).toLowerCase() : "";
 
     while (pos < len && isAsciiWhitespace(html[pos])) pos++;
 
@@ -155,30 +192,63 @@ function parseIframeStartTag(html: string, start: number): ParsedIframeStartTag 
         while (pos < len && html[pos] !== quote) {
           pos++;
         }
-        rawValue = html.slice(valStart, pos);
+        if (attrs) rawValue = html.slice(valStart, pos);
         if (pos < len && html[pos] === quote) {
           pos++;
         } else {
-          if (attrName && !attrs.has(attrName)) {
+          if (attrs && attrName && !attrs.has(attrName)) {
             attrs.set(attrName, decodeHtmlAttrEntities(rawValue));
           }
-          return { attrs, end: len, selfClosing: false, closed: false };
+          return { end: len, selfClosing: false, closed: false };
         }
       } else {
         const valStart = pos;
         while (pos < len && !isAsciiWhitespace(html[pos]) && html[pos] !== ">") {
           pos++;
         }
-        rawValue = html.slice(valStart, pos);
+        if (attrs) rawValue = html.slice(valStart, pos);
       }
     }
 
-    if (attrName && !attrs.has(attrName)) {
+    if (attrs && attrName && !attrs.has(attrName)) {
       attrs.set(attrName, decodeHtmlAttrEntities(rawValue));
     }
   }
 
-  return { attrs, end: len, selfClosing: false, closed: false };
+  return { end: len, selfClosing: false, closed: false };
+}
+
+function parseIframeStartTag(html: string, start: number): ParsedIframeStartTag {
+  const attrs = new Map<string, string>();
+  const scanned = scanHtml5TagAttributes(html, start + 7, attrs);
+  return {
+    attrs,
+    end: scanned.end,
+    selfClosing: scanned.selfClosing,
+    closed: scanned.closed,
+  };
+}
+
+function findRawContentEnd(
+  html: string,
+  afterOpenTag: number,
+  tagName: string,
+): number {
+  const len = html.length;
+  if (tagName === "plaintext") return len;
+
+  const closeNeedleLen = tagName.length;
+  for (let k = afterOpenTag; k < len; k++) {
+    if (html[k] !== "<" || html[k + 1] !== "/") continue;
+    const nameEnd = k + 2 + closeNeedleLen;
+    if (
+      html.slice(k + 2, nameEnd).toLowerCase() === tagName &&
+      isTagBoundary(html[nameEnd])
+    ) {
+      return scanHtml5TagAttributes(html, nameEnd).end;
+    }
+  }
+  return len;
 }
 
 function findIframeCloseEnd(html: string, afterOpenTag: number): number {
@@ -189,8 +259,7 @@ function findIframeCloseEnd(html: string, afterOpenTag: number): number {
       html.slice(k + 1, k + 8).toLowerCase() === "/iframe" &&
       isTagBoundary(html[k + 8])
     ) {
-      const gt = html.indexOf(">", k + 8);
-      return gt === -1 ? len : gt + 1;
+      return scanHtml5TagAttributes(html, k + 8).end;
     }
     if (
       html.slice(k + 1, k + 7).toLowerCase() === "iframe" &&
@@ -227,9 +296,9 @@ function parseStartSeconds(raw: string | null): string | undefined {
   return Number.isSafeInteger(total) && total > 0 ? String(total) : undefined;
 }
 
-function parseSafeHttpUrl(rawUrl: string): URL | null {
+function parseSafeHttpUrl(rawUrl: string, decodeEntities = true): URL | null {
   if (!rawUrl || typeof rawUrl !== "string") return null;
-  const decoded = decodeHtmlAttrEntities(rawUrl).trim();
+  const decoded = (decodeEntities ? decodeHtmlAttrEntities(rawUrl) : rawUrl).trim();
   if (!decoded) return null;
   // Reject ASCII control characters (including tabs/newlines inside schemes)
   if (/[\u0000-\u001f\u007f]/.test(decoded)) return null;
@@ -251,13 +320,19 @@ function parseSafeHttpUrl(rawUrl: string): URL | null {
   return parsed;
 }
 
-export function sanitizeSafeHttpUrl(rawUrl: string): string | null {
-  const parsed = parseSafeHttpUrl(rawUrl);
+export function sanitizeSafeHttpUrl(
+  rawUrl: string,
+  decodeEntities = true,
+): string | null {
+  const parsed = parseSafeHttpUrl(rawUrl, decodeEntities);
   return parsed ? parsed.toString() : null;
 }
 
-export function extractYouTubeEmbedInfo(rawUrl: string): YouTubeEmbedInfo | null {
-  const parsed = parseSafeHttpUrl(rawUrl);
+export function extractYouTubeEmbedInfo(
+  rawUrl: string,
+  decodeEntities = true,
+): YouTubeEmbedInfo | null {
+  const parsed = parseSafeHttpUrl(rawUrl, decodeEntities);
   if (!parsed) return null;
 
   const host = parsed.hostname.toLowerCase();
@@ -353,8 +428,11 @@ export function renderYouTubePlaceholder(
   );
 }
 
-export function renderExternalEmbedFallback(rawUrl: string): string {
-  const safeUrl = sanitizeSafeHttpUrl(rawUrl);
+export function renderExternalEmbedFallback(
+  rawUrl: string,
+  decodeEntities = true,
+): string {
+  const safeUrl = sanitizeSafeHttpUrl(rawUrl, decodeEntities);
   if (!safeUrl) return "";
   return (
     `<span class="keploy-embed-fallback">` +
@@ -373,7 +451,10 @@ function rewriteIframeFromAttrs(attrs: Map<string, string>): string {
     return "";
   }
 
-  const yt = extractYouTubeEmbedInfo(src);
+  // `parseIframeStartTag` already decoded attribute entities once; pass
+  // decodeEntities=false so intentional sequences like `&amp;amp;` are not
+  // double-decoded.
+  const yt = extractYouTubeEmbedInfo(src, false);
   if (yt) {
     const title = attrs.get("title") ?? undefined;
     return renderYouTubePlaceholder(yt.videoId, {
@@ -382,7 +463,7 @@ function rewriteIframeFromAttrs(attrs: Map<string, string>): string {
     });
   }
 
-  return renderExternalEmbedFallback(src);
+  return renderExternalEmbedFallback(src, false);
 }
 
 /**
@@ -405,51 +486,113 @@ export function sanitizePostEmbeds(html: string): string {
     }
     i = nextLt;
 
-    // Preserve HTML5 comments verbatim (including abrupt <!-->, <!--->, and --!>).
-    if (html.startsWith("<!--", i)) {
-      const commentEnd = findHtml5CommentEnd(html, i);
-      out.push(html.slice(cursor, commentEnd));
-      cursor = commentEnd;
-      i = commentEnd;
+    const nextCh = html[i + 1];
+
+    // 1. HTML5 comments (`<!--`) vs markup declarations / bogus comments (`<!...`)
+    if (nextCh === "!") {
+      const end = html.startsWith("<!--", i)
+        ? findHtml5CommentEnd(html, i)
+        : findBogusCommentEnd(html, i + 2);
+      out.push(html.slice(cursor, end));
+      cursor = end;
+      i = end;
       continue;
     }
 
-    // Opening <iframe...> tag
-    if (
-      html.slice(i + 1, i + 7).toLowerCase() === "iframe" &&
-      isTagBoundary(html[i + 7])
-    ) {
-      out.push(html.slice(cursor, i));
-      const parsed = parseIframeStartTag(html, i);
-      if (!parsed.closed) {
-        // Unclosed/malformed <iframe tag: strip fail-closed to EOF.
-        cursor = parsed.end;
-        i = parsed.end;
+    // 2. Processing instructions (`<?...`) — HTML5 bogus comment to next `>`
+    if (nextCh === "?") {
+      const end = findBogusCommentEnd(html, i + 2);
+      out.push(html.slice(cursor, end));
+      cursor = end;
+      i = end;
+      continue;
+    }
+
+    // 3. End tags (`</...`) — valid end tags, stray `</iframe>`, or bogus comments
+    if (nextCh === "/") {
+      const thirdCh = html[i + 2];
+      if (thirdCh === undefined) {
+        break;
+      }
+      if (thirdCh === ">") {
+        // Empty end tag `</>`
+        const end = i + 3;
+        out.push(html.slice(cursor, end));
+        cursor = end;
+        i = end;
+        continue;
+      }
+      if (!isAsciiAlpha(thirdCh)) {
+        // HTML5 bogus comment (e.g. `</<!--x>`, `</123>`)
+        const end = findBogusCommentEnd(html, i + 2);
+        out.push(html.slice(cursor, end));
+        cursor = end;
+        i = end;
         continue;
       }
 
-      const end = parsed.selfClosing
-        ? parsed.end
-        : findIframeCloseEnd(html, parsed.end);
-      out.push(rewriteIframeFromAttrs(parsed.attrs));
+      let nameEnd = i + 2;
+      while (nameEnd < len && !isTagBoundary(html[nameEnd])) {
+        nameEnd++;
+      }
+      const tagName = html.slice(i + 2, nameEnd).toLowerCase();
+      const scanned = scanHtml5TagAttributes(html, nameEnd);
+
+      if (tagName === "iframe") {
+        // Strip stray closing </iframe...> tag
+        out.push(html.slice(cursor, i));
+        cursor = scanned.end;
+        i = scanned.end;
+        continue;
+      }
+
+      out.push(html.slice(cursor, scanned.end));
+      cursor = scanned.end;
+      i = scanned.end;
+      continue;
+    }
+
+    // 4. Start tags (`<[a-zA-Z]...`)
+    if (isAsciiAlpha(nextCh)) {
+      let nameEnd = i + 1;
+      while (nameEnd < len && !isTagBoundary(html[nameEnd])) {
+        nameEnd++;
+      }
+      const tagName = html.slice(i + 1, nameEnd).toLowerCase();
+
+      if (tagName === "iframe") {
+        out.push(html.slice(cursor, i));
+        const parsed = parseIframeStartTag(html, i);
+        if (!parsed.closed) {
+          // Unclosed/malformed <iframe tag: strip fail-closed to EOF.
+          cursor = parsed.end;
+          i = parsed.end;
+          continue;
+        }
+
+        const end = parsed.selfClosing
+          ? parsed.end
+          : findIframeCloseEnd(html, parsed.end);
+        out.push(rewriteIframeFromAttrs(parsed.attrs));
+        cursor = end;
+        i = end;
+        continue;
+      }
+
+      // Non-iframe start tag: advance past all attributes verbatim so `<!--`
+      // or `<iframe...>` inside quoted attribute values is never misparsed.
+      const scanned = scanHtml5TagAttributes(html, nameEnd);
+      const end =
+        scanned.closed && RAW_CONTENT_TAGS.has(tagName)
+          ? findRawContentEnd(html, scanned.end, tagName)
+          : scanned.end;
+      out.push(html.slice(cursor, end));
       cursor = end;
       i = end;
       continue;
     }
 
-    // Stray closing </iframe...> tag
-    if (
-      html.slice(i + 1, i + 8).toLowerCase() === "/iframe" &&
-      isTagBoundary(html[i + 8])
-    ) {
-      out.push(html.slice(cursor, i));
-      const gt = html.indexOf(">", i + 8);
-      const end = gt === -1 ? len : gt + 1;
-      cursor = end;
-      i = end;
-      continue;
-    }
-
+    // Bare `<` (not a tag, comment, or declaration)
     i++;
   }
 

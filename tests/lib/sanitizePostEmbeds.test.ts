@@ -394,6 +394,81 @@ test("static guard verifies playwright workflow invokes validate:embeds and test
   );
 });
 
+test("does not treat <!-- inside tag attributes, rawtext/RCDATA/script elements, or bogus comments as comment openers", () => {
+  const bypassCases = [
+    {
+      name: "<!-- inside double-quoted div attribute",
+      html: '<div title="<!--">Intro</div><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "<!-- inside attribute followed by Gutenberg closing comment",
+      html: '<p data-note="<!--">Intro</p><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- /wp:paragraph -->',
+    },
+    {
+      name: "<!-- inside style rawtext element",
+      html: '<style>.note::after { content: "<!--"; }</style><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "<!-- inside script element",
+      html: '<script>const x = "<!--";</script><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "<!-- inside textarea RCDATA element",
+      html: '<textarea><!--</textarea><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "<!-- inside HTML5 bogus comment <!<!--x>",
+      html: '<!<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
+    },
+    {
+      name: "<!-- inside HTML5 processing instruction bogus comment <?<!--x>",
+      html: '<?<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "<!-- inside HTML5 malformed end-tag bogus comment </<!--x>",
+      html: '</<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+  ];
+
+  for (const tc of bypassCases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(/<iframe\b/i.test(out), false, `${tc.name}: must rewrite iframe`);
+    assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/, tc.name);
+  }
+});
+
+test("preserves <iframe...> text inside quoted attributes of other tags without breakout", () => {
+  const html =
+    '<div id="holder" data-snippet="<iframe src=\'https://www.youtube.com/embed/PUgwmeYPKR4\'></iframe>">Safe text</div>';
+  const out = sanitizePostEmbeds(html);
+
+  assert.equal(out, html);
+  assert.equal(/data-keploy-yt-embed=/i.test(out), false);
+});
+
+test("still sanitizes iframes inside noscript and template elements and avoids double entity decoding", () => {
+  const noscriptHtml =
+    '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></noscript>';
+  const outNoscript = sanitizePostEmbeds(noscriptHtml);
+  assert.equal(/<iframe\b/i.test(outNoscript), false);
+  assert.match(outNoscript, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+
+  const templateHtml =
+    '<template><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></template>';
+  const outTemplate = sanitizePostEmbeds(templateHtml);
+  assert.equal(/<iframe\b/i.test(outTemplate), false);
+  assert.match(outTemplate, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+
+  const doubleEncoded =
+    '<iframe src="https://example.org/embed?a=1&amp;amp;b=2"></iframe>';
+  const outDouble = sanitizePostEmbeds(doubleEncoded);
+  assert.match(
+    outDouble,
+    /href="https:\/\/example\.org\/embed\?a=1&amp;amp;b=2"/,
+    "must not double-decode HTML entities in src",
+  );
+});
+
 test("static guard verifies components/post-body.tsx routes HTML through sanitizePostEmbeds before dangerouslySetInnerHTML", () => {
   const postBodyPath = path.resolve(__dirname, "../../components/post-body.tsx");
   const source = fs.readFileSync(postBodyPath, "utf8");
@@ -417,6 +492,28 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
     "guard must reject discarded sanitizePostEmbeds() return value",
   );
 
+  // Negative check: guard must fail if sanitizePostEmbeds line is commented out
+  const commentedOut = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "// initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+  );
+  assert.notEqual(commentedOut, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(commentedOut).length > 0,
+    "guard must reject commented-out sanitizePostEmbeds() assignment",
+  );
+
+  // Negative check: guard must fail if sanitizePostEmbeds line is inside a block comment
+  const blockCommented = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "/* initialReplacedContent = sanitizePostEmbeds(initialReplacedContent); */",
+  );
+  assert.notEqual(blockCommented, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(blockCommented).length > 0,
+    "guard must reject block-commented sanitizePostEmbeds() assignment",
+  );
+
   // Negative check: guard must fail if sanitizePostEmbeds result is assigned to an unused variable
   const unusedBinding = source.replace(
     "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
@@ -437,5 +534,19 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
   assert.ok(
     validatePostBodyEmbedWiring(indirect).length > 0,
     "guard must reject indirect dangerouslySetInnerHTML expression",
+  );
+
+  // Positive check: $-prefixed identifier in replacedContent return is escaped safely
+  const dollarVar = source
+    .replace(
+      "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+      "const $sanitizedHtml = sanitizePostEmbeds(initialReplacedContent);",
+    )
+    .replace("return initialReplacedContent;", "return $sanitizedHtml;");
+  assert.notEqual(dollarVar, source);
+  assert.deepEqual(
+    validatePostBodyEmbedWiring(dollarVar),
+    [],
+    "guard must support $-prefixed returned identifier names",
   );
 });
