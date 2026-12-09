@@ -35,6 +35,9 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
 
+      - name: Validate post embed sanitization
+        run: npm run validate:embeds
+
       - name: Validate content modal anchors against WordPress
         run: npm run validate:modals
 

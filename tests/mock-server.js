@@ -23,6 +23,25 @@ const technologyPosts = loadFixture('technology-posts.json');
 const communityPosts = loadFixture('community-posts.json');
 const singlePost = loadFixture('single-post.json');
 const singleCommunityPost = loadFixture('single-community-post.json');
+const embedConsentFixturePost = {
+    data: {
+        ...singleCommunityPost.data,
+        post: {
+            ...singleCommunityPost.data.post,
+            title: 'Mastering Embedded Media Without Ungated Cookies',
+            slug: 'embed-consent-e2e-fixture',
+            content:
+                '<h2>Video Walkthrough</h2>' +
+                '<p>Watch the keyboard workflow demo below.</p>' +
+                '<p><iframe width="560" height="315" src="https://www.youtube.com/embed/PUgwmeYPKR4?si=test123&amp;start=15" title="Redo Shortcut Walkthrough" frameborder="0" allowfullscreen></iframe></p>' +
+                '<h2>Interactive Pen</h2>' +
+                '<p><iframe height="300" src="https://codepen.io/keploy/embed/demo-pen" title="CodePen Demo"></iframe></p>' +
+                '<iframe src="javascript:alert(1)"></iframe>' +
+                '<h2>Code Sample</h2>' +
+                '<pre><code class="language-javascript">console.log("embeds sanitized");</code></pre>',
+        },
+    },
+};
 
 const communitySlugs = new Set(
     communityPosts.data.posts.edges.map(e => e.node.slug)
@@ -237,6 +256,9 @@ function handleGraphQL(body) {
 
     if (query.includes('PostBySlug')) {
         const slug = variables.id || variables.slug || '';
+        if (slug === 'embed-consent-e2e-fixture') {
+            return embedConsentFixturePost;
+        }
         if (communitySlugs.has(slug)) {
             return singleCommunityPost;
         }

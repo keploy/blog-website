@@ -11,6 +11,7 @@
     "generate:sitemap": "node scripts/generate-sitemap.mjs",
     "validate:schema": "tsx scripts/validate-schema.ts",
     "validate:modals": "tsx scripts/validate-content-modals.ts",
+    "validate:embeds": "tsx scripts/validate-post-embeds.ts",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:ui": "playwright test --ui",

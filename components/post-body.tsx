@@ -12,6 +12,7 @@ import { getTooltipsForSlug } from "../config/keyword-tooltips";
 import type { ContentModalConfig } from "../config/content-modals";
 import { injectInlineMarkers } from "../lib/content-modals";
 import { normalizeContentLinks } from "../lib/normalize-content-links";
+import { sanitizePostEmbeds, mountYouTubeEmbed } from "../lib/sanitize-post-embeds";
 
 /* ── Heavy components: lazy-loaded to reduce initial JS bundle ── */
 // SSR stays on, so modal copy is still in the HTML; the chunk only loads on posts that have modals.
@@ -232,6 +233,11 @@ export default function PostBody({
       }
     );
 
+    // Rewrite raw CMS iframes (YouTube -> click-to-play nocookie card, other
+    // third-party iframes -> plain external links, unsafe URLs -> stripped)
+    // before SSR/hydration so no third-party iframe loads on initial render.
+    initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);
+
     return initialReplacedContent;
   }, [content]);
 
@@ -239,9 +245,17 @@ export default function PostBody({
     const postBodyEl = document.getElementById('post-body-check');
     if (!postBodyEl) return;
 
-    const handleExternalLinkClick = (e: MouseEvent) => {
+    const handlePostBodyClick = (e: MouseEvent) => {
       const node = e.target;
       if (!(node instanceof Element)) return;
+
+      const ytTrigger = node.closest('button[data-keploy-yt-embed]') as HTMLElement | null;
+      if (ytTrigger) {
+        e.preventDefault();
+        mountYouTubeEmbed(ytTrigger);
+        return;
+      }
+
       const anchor = node.closest('a[data-external-link="true"]') as HTMLAnchorElement | null;
       if (!anchor) return;
       const href = anchor.getAttribute('href');
@@ -254,8 +268,8 @@ export default function PostBody({
       }
     };
 
-    postBodyEl.addEventListener('click', handleExternalLinkClick);
-    return () => postBodyEl.removeEventListener('click', handleExternalLinkClick);
+    postBodyEl.addEventListener('click', handlePostBodyClick);
+    return () => postBodyEl.removeEventListener('click', handlePostBodyClick);
   }, []);
 
   useEffect(() => {
