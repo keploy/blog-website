@@ -177,7 +177,7 @@ The floating navbar is a mega-menu with multi-column dropdowns. The Technology a
 | **JSON Diffing** | json-diff-kit | `json-diff-viewer.tsx` |
 | **Lottie Animations** | @lottiefiles/react-lottie-player | `PageLoader.tsx` (loading animation) |
 | **UI Primitives** | Radix UI | `ui/sheet.tsx`, `ui/button.tsx` |
-| **Icons** | Lucide React | navbar components |
+| **Icons** | Lucide React | `FloatingNavbarClient.tsx`, `Announcements.tsx`, `ContentModalLayer.tsx`, `ui/sheet.tsx` |
 | **Icons** | React Icons | `post-body.tsx`, `more-stories.tsx`, `NotFoundPage.tsx`, `tagIcons.ts` |
 | **Date Formatting** | date-fns | `date.tsx` |
 | **SEO** | JSON-LD Structured Data | `lib/structured-data.ts` (Organization, WebSite, BlogPosting, TechArticle, BreadcrumbList schemas) |
