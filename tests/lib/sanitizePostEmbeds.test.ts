@@ -644,6 +644,42 @@ test("prevents noscript mXSS breakout, JS-off scripting differentials, and form/
   }
 });
 
+test("converges across multiple fixed-point passes for combined JS-off noscript and form/math mXSS", () => {
+  const HTML_NS = "http://www.w3.org/1999/xhtml";
+  const countHtmlIframes = (markup: string, scriptingEnabled: boolean): number => {
+    const frag = parseFragment(markup, { scriptingEnabled });
+    let count = 0;
+    const walk = (node: any) => {
+      if (!node) return;
+      if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) count++;
+      if (node.tagName === "template" && node.namespaceURI === HTML_NS && node.content) {
+        walk(node.content);
+      }
+      if (Array.isArray(node.childNodes)) {
+        for (const c of node.childNodes) walk(c);
+      }
+    };
+    walk(frag);
+    return count;
+  };
+
+  const multiPassPayload =
+    '<noscript><a title="</noscript><!--"></a>' +
+    '<iframe src="https://example.org/a"></iframe>' +
+    '<form><math><mtext></form><form><mglyph><style></math>' +
+    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->';
+
+  const out = sanitizePostEmbeds(multiPassPayload);
+  assert.equal(countHtmlIframes(out, true), 0, "JS-on must have 0 iframes");
+  assert.equal(countHtmlIframes(out, false), 0, "JS-off must have 0 iframes");
+  assert.equal(sanitizePostEmbeds(out), out, "output must be idempotent");
+  assert.equal(/&lt;\/?iframe\b/i.test(out), false, "must converge via rewrite, not fail-closed escaping");
+  assert.ok(
+    out.includes('data-keploy-yt-embed="PUgwmeYPKR4"'),
+    "must rewrite second-pass YouTube embed into click-to-play card",
+  );
+});
+
 test("static guard verifies components/post-body.tsx routes HTML through sanitizePostEmbeds before dangerouslySetInnerHTML", () => {
   const postBodyPath = path.resolve(__dirname, "../../components/post-body.tsx");
   const source = fs.readFileSync(postBodyPath, "utf8");
