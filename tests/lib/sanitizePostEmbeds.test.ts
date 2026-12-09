@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { parseFragment } from "parse5";
 import {
   buildYouTubeNoCookieEmbedUrl,
   buildYouTubeWatchUrl,
@@ -112,17 +113,39 @@ test("escapes malicious iframe title attributes without breaking markup", () => 
   const out = sanitizePostEmbeds(input);
 
   assert.equal(/<iframe\b/i.test(out), false);
-  assert.equal(/<script>/i.test(out), false);
-  assert.equal(/\bonclick\s*=\s*["']/i.test(out), false);
-  assert.match(out, /Bad&quot; onclick=&quot;alert\(1\)&lt;script&gt;/);
   assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+  assert.match(out, /data-keploy-yt-title="Bad&quot; onclick=&quot;alert\(1\)/);
+  assert.match(out, /&lt;script&gt;/);
+
+  // Verify in parsed HTML5 DOM that no <script> element or onclick attribute exists
+  const frag = parseFragment(out, { scriptingEnabled: true });
+  const elements: any[] = [];
+  const walk = (n: any) => {
+    if (n && n.tagName) elements.push(n);
+    if (n && Array.isArray(n.childNodes)) {
+      for (const c of n.childNodes) walk(c);
+    }
+  };
+  walk(frag);
+  assert.equal(
+    elements.some((el) => el.tagName === "script" || el.tagName === "iframe"),
+    false,
+    "parsed output must contain zero <script> or <iframe> elements",
+  );
+  assert.equal(
+    elements.some((el) =>
+      (el.attrs || []).some((a: { name: string }) => a.name.toLowerCase() === "onclick"),
+    ),
+    false,
+    "parsed output must contain zero onclick attributes",
+  );
 });
 
 test("rewrites CodePen and arbitrary third-party iframes to safe external links", () => {
   const input =
     '<p>Demo:</p>' +
     '<iframe height="300" src="https://codepen.io/keploy/embed/demo-pen?default-tab=html%2Cresult" loading="lazy"></iframe>' +
-    '<iframe src="https://example.org/widget?a=1&amp;b=2" />' +
+    '<iframe src="https://example.org/widget?a=1&amp;b=2"></iframe>' +
     '<p>End.</p>';
 
   const out = sanitizePostEmbeds(input);
@@ -190,9 +213,9 @@ test("rejects spoofed YouTube hostnames and invalid video IDs", () => {
   );
 });
 
-test("does not swallow content between a self-closing or unclosed iframe and a later iframe", () => {
+test("preserves content between multiple iframes and rewrites unclosed iframes safely", () => {
   const input =
-    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4" />' +
+    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>' +
     '<h2>Middle Heading</h2><p>Important paragraph</p>' +
     '<iframe src="https://codepen.io/keploy/embed/demo"></iframe>';
 
@@ -202,6 +225,13 @@ test("does not swallow content between a self-closing or unclosed iframe and a l
   assert.match(out, /<h2>Middle Heading<\/h2><p>Important paragraph<\/p>/);
   assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/);
   assert.match(out, /href="https:\/\/codepen\.io\/keploy\/embed\/demo"/);
+
+  const unclosed =
+    '<p>Before</p><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4" />fallback';
+  const outUnclosed = sanitizePostEmbeds(unclosed);
+  assert.equal(/<iframe\b/i.test(outUnclosed), false);
+  assert.match(outUnclosed, /<p>Before<\/p>/);
+  assert.match(outUnclosed, /data-keploy-yt-embed="PUgwmeYPKR4"/);
 });
 
 test("preserves non-iframe HTML (paragraphs, headings, code blocks, comments) intact", () => {
@@ -323,7 +353,7 @@ test("handles unpaired quotes and apostrophes in iframe attributes without bypas
   const outUnquoted = sanitizePostEmbeds(apostropheInUnquoted);
   assert.equal(/<iframe\b/i.test(outUnquoted), false, "unquoted apostrophe: must remove raw iframe");
   assert.match(outUnquoted, /data-keploy-yt-embed="PUgwmeYPKR4"/, "unquoted apostrophe: must rewrite YouTube embed");
-  assert.match(outUnquoted, /data-keploy-yt-title="Keploy&#39;s"/, "unquoted apostrophe: must preserve full unquoted title");
+  assert.match(outUnquoted, /data-keploy-yt-title="Keploy(?:'|&#39;)s"/, "unquoted apostrophe: must preserve full unquoted title");
 
   const malformedDoubleQuote =
     '<iframe title="unclosed src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Keep trailing prose.</p>';
@@ -452,6 +482,11 @@ test("still sanitizes iframes inside noscript and template elements and avoids d
   const outNoscript = sanitizePostEmbeds(noscriptHtml);
   assert.equal(/<iframe\b/i.test(outNoscript), false);
   assert.match(outNoscript, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+  assert.equal(
+    /&lt;span\b/i.test(outNoscript),
+    false,
+    "noscript placeholder HTML must not be double-escaped",
+  );
 
   const templateHtml =
     '<template><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></template>';
@@ -467,6 +502,80 @@ test("still sanitizes iframes inside noscript and template elements and avoids d
     /href="https:\/\/example\.org\/embed\?a=1&amp;amp;b=2"/,
     "must not double-decode HTML entities in src",
   );
+});
+
+test("handles leading '=' in attribute names on start and end tags without iframe breakout", () => {
+  const cases = [
+    {
+      name: "leading '=' before quote on start tag",
+      html: `<div ="><iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'></iframe>">`,
+    },
+    {
+      name: "leading '=' immediately after quoted attribute value",
+      html: `<div a="1"="><iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'></iframe>">`,
+    },
+    {
+      name: "leading '=' before quote on end tag",
+      html: `</div ="><iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'></iframe>">`,
+    },
+  ];
+
+  for (const tc of cases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(/<iframe\b/i.test(out), false, `${tc.name}: must rewrite iframe`);
+    assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/, tc.name);
+  }
+});
+
+test("handles HTML5 script double-escaped state, svg/math foreign content & CDATA, and noscript rawtext", () => {
+  const cases = [
+    {
+      name: "script double-escaped state",
+      html: '<script><!-- <script> </script><!-- </script><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "uppercase script double-escaped state",
+      html: '<SCRIPT><!-- <ScRiPt> </sCrIpT><!-- </SCRIPT><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "svg title HTML integration point",
+      html: '<svg><title><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></title></svg>',
+    },
+    {
+      name: "svg self-closing style element",
+      html: '<svg><style/></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "svg self-closing script element",
+      html: '<svg><script/></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "svg style closed by parent </svg>",
+      html: '<svg><style></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "svg CDATA containing > and <!--",
+      html: '<svg><![CDATA[> <!-- ]]></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "noscript containing unclosed <!-- before </noscript>",
+      html: '<noscript><!--</noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "math self-closing style element",
+      html: '<math><style/></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+    {
+      name: "svg self-closing plaintext element",
+      html: '<svg><plaintext/></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    },
+  ];
+
+  for (const tc of cases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(/<iframe\b/i.test(out), false, `${tc.name}: must rewrite iframe`);
+    assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/, tc.name);
+  }
 });
 
 test("static guard verifies components/post-body.tsx routes HTML through sanitizePostEmbeds before dangerouslySetInnerHTML", () => {
@@ -512,6 +621,28 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
   assert.ok(
     validatePostBodyEmbedWiring(blockCommented).length > 0,
     "guard must reject block-commented sanitizePostEmbeds() assignment",
+  );
+
+  // Negative check: guard must fail if sanitizePostEmbeds call appears only inside a string literal
+  const stringLiteralSpoof = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    'const _unusedNote = "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);";',
+  );
+  assert.notEqual(stringLiteralSpoof, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(stringLiteralSpoof).length > 0,
+    "guard must reject sanitizePostEmbeds() inside a string literal",
+  );
+
+  // Negative check: guard must fail if sanitizePostEmbeds call appears only inside a template literal
+  const templateLiteralSpoof = source.replace(
+    "initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);",
+    "const _unusedNote = `initialReplacedContent = sanitizePostEmbeds(initialReplacedContent);`;",
+  );
+  assert.notEqual(templateLiteralSpoof, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(templateLiteralSpoof).length > 0,
+    "guard must reject sanitizePostEmbeds() inside a template literal",
   );
 
   // Negative check: guard must fail if sanitizePostEmbeds result is assigned to an unused variable

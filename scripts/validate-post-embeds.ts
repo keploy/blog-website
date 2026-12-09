@@ -1,7 +1,7 @@
 /**
  * validate-post-embeds.ts
  *
- * Static + smoke guard ensuring WordPress post HTML rendered through
+ * Static AST + smoke guard ensuring WordPress post HTML rendered through
  * components/post-body.tsx is always routed through sanitizePostEmbeds()
  * before dangerouslySetInnerHTML so raw YouTube or other third-party <iframe>
  * tags can never render ungated on page load, and verifying CI runs this guard.
@@ -13,104 +13,301 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { parseFragment } from "parse5";
 import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+function unwrapParens(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) {
+    current = current.expression;
+  }
+  return current;
 }
 
-/**
- * Parses TypeScript/TSX source with the TypeScript compiler and strips all
- * line, block, and JSX comments while preserving string, template, and regex
- * literals so commented-out wiring can never satisfy the static guard.
- */
-export function stripTsComments(source: string): string {
-  const sf = ts.createSourceFile(
-    "post-body.tsx",
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TSX,
+function isCallToIdentifier(expr: ts.Expression, identName: string): boolean {
+  const inner = unwrapParens(expr);
+  return (
+    ts.isCallExpression(inner) &&
+    ts.isIdentifier(inner.expression) &&
+    inner.expression.text === identName &&
+    inner.arguments.length >= 1
   );
-  const printer = ts.createPrinter({ removeComments: true });
-  return printer.printFile(sf);
+}
+
+function isEmptyStringLiteral(expr: ts.Expression): boolean {
+  const inner = unwrapParens(expr);
+  return (
+    (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) &&
+    inner.text === ""
+  );
+}
+
+function isAllowedDangerousHtmlExpr(
+  expr: ts.Expression,
+  sanitizeLocalName: string | null,
+): boolean {
+  const inner = unwrapParens(expr);
+  if (ts.isIdentifier(inner) && inner.text === "beforeAndBlock") {
+    return true;
+  }
+  if (
+    ts.isCallExpression(inner) &&
+    ts.isIdentifier(inner.expression) &&
+    inner.expression.text === "injectInline" &&
+    inner.arguments.length === 1 &&
+    ts.isIdentifier(inner.arguments[0]) &&
+    inner.arguments[0].text === "html"
+  ) {
+    return true;
+  }
+  if (sanitizeLocalName && isCallToIdentifier(inner, sanitizeLocalName)) {
+    return true;
+  }
+  return false;
+}
+
+function getPropertyNameText(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) {
+    return name.text;
+  }
+  return null;
 }
 
 export function validatePostBodyEmbedWiring(source: string): string[] {
   const errors: string[] = [];
-  const code = stripTsComments(source);
+  const sf = ts.createSourceFile(
+    "post-body.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
 
-  if (!/import\s*\{[^}]*\bsanitizePostEmbeds\b[^}]*\}\s*from\s*["'][^"']*sanitize-post-embeds["']/.test(code)) {
-    errors.push("components/post-body.tsx must import sanitizePostEmbeds from lib/sanitize-post-embeds");
-  }
+  // 1. Verify real ImportDeclaration bindings from *sanitize-post-embeds*
+  let sanitizeLocalName: string | null = null;
+  let mountLocalName: string | null = null;
 
-  if (!/import\s*\{[^}]*\bmountYouTubeEmbed\b[^}]*\}\s*from\s*["'][^"']*sanitize-post-embeds["']/.test(code)) {
-    errors.push("components/post-body.tsx must import mountYouTubeEmbed from lib/sanitize-post-embeds");
-  }
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt)) continue;
+    if (!ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    if (!stmt.moduleSpecifier.text.includes("sanitize-post-embeds")) continue;
+    const namedBindings = stmt.importClause?.namedBindings;
+    if (!namedBindings || !ts.isNamedImports(namedBindings)) continue;
 
-  const replacedContentMatch = /\bconst\s+replacedContent\s*=\s*useMemo\s*\(/.exec(code);
-  const parsedPartsMatch = /\bconst\s*\{\s*parts\s*:\s*parsedParts\b/.exec(code);
-  if (
-    !replacedContentMatch ||
-    !parsedPartsMatch ||
-    replacedContentMatch.index >= parsedPartsMatch.index
-  ) {
-    errors.push("components/post-body.tsx structure changed: expected replacedContent before parsedParts");
-  } else {
-    const replacedBlock = code.slice(replacedContentMatch.index, parsedPartsMatch.index);
-    const assignMatch = /(?:^|[^A-Za-z0-9_$])([A-Za-z_$][\w$]*)\s*=\s*sanitizePostEmbeds\s*\(/.exec(
-      replacedBlock,
-    );
-    const directReturnMatch = /\breturn\s+sanitizePostEmbeds\s*\(/.exec(replacedBlock);
-
-    if (!assignMatch && !directReturnMatch) {
-      errors.push(
-        "components/post-body.tsx must assign or return the result of sanitizePostEmbeds(...) inside replacedContent",
-      );
-    } else if (assignMatch) {
-      const targetVar = assignMatch[1];
-      const returnVarRe = new RegExp(
-        `(?:^|[^A-Za-z0-9_$])return\\s+${escapeRegExp(targetVar)}\\s*;`,
-      );
-      if (!returnVarRe.test(replacedBlock)) {
-        errors.push(
-          `components/post-body.tsx assigns sanitizePostEmbeds(...) to "${targetVar}" but does not return "${targetVar}" from replacedContent`,
-        );
+    for (const spec of namedBindings.elements) {
+      const importedName = spec.propertyName ? spec.propertyName.text : spec.name.text;
+      const localName = spec.name.text;
+      if (importedName === "sanitizePostEmbeds") {
+        sanitizeLocalName = localName;
+      } else if (importedName === "mountYouTubeEmbed") {
+        mountLocalName = localName;
       }
     }
   }
 
-  const totalDangerousCount = (code.match(/\bdangerouslySetInnerHTML\b/g) || []).length;
-  const inlineDangerousMatches =
-    code.match(/dangerouslySetInnerHTML\s*=\s*\{\{\s*__html\s*:\s*([^}]+)\}\}/g) || [];
-  if (totalDangerousCount === 0) {
-    errors.push("components/post-body.tsx has no dangerouslySetInnerHTML sites to verify");
-  }
-  if (totalDangerousCount !== inlineDangerousMatches.length) {
+  if (!sanitizeLocalName) {
     errors.push(
-      `components/post-body.tsx has ${totalDangerousCount} dangerouslySetInnerHTML occurrence(s) but only ${inlineDangerousMatches.length} inline {{ __html: ... }} form(s)`,
+      "components/post-body.tsx must import sanitizePostEmbeds from lib/sanitize-post-embeds",
     );
   }
-  const allowedExprs = new Set(["beforeAndBlock", "injectInline(html)"]);
-  for (const m of inlineDangerousMatches) {
-    const exprMatch = m.match(/__html\s*:\s*([^}]+)\}\}/);
-    const expr = exprMatch ? exprMatch[1].trim() : "";
-    if (!allowedExprs.has(expr)) {
+  if (!mountLocalName) {
+    errors.push(
+      "components/post-body.tsx must import mountYouTubeEmbed from lib/sanitize-post-embeds",
+    );
+  }
+
+  // 2. Locate PostBody component and walk its AST directly
+  let postBodyFunc: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | null =
+    null;
+
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === "PostBody" && stmt.body) {
+      postBodyFunc = stmt;
+      break;
+    }
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (
+          ts.isIdentifier(decl.name) &&
+          decl.name.text === "PostBody" &&
+          decl.initializer &&
+          (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+        ) {
+          postBodyFunc = decl.initializer;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!postBodyFunc) {
+    errors.push("components/post-body.tsx must define the PostBody component");
+    return errors;
+  }
+
+  // 3. Find replacedContent = useMemo(() => { ... }) inside PostBody and verify
+  //    a real CallExpression to sanitizePostEmbeds(...) produces the returned value.
+  let replacedMemoBody: ts.Block | null = null;
+  let foundMountCall = false;
+  let foundYtTriggerSelector = false;
+  let foundStaticYoutubeEmbed = false;
+  let dangerousCount = 0;
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "replacedContent" &&
+      node.initializer
+    ) {
+      const init = unwrapParens(node.initializer);
+      if (
+        ts.isCallExpression(init) &&
+        ts.isIdentifier(init.expression) &&
+        init.expression.text === "useMemo" &&
+        init.arguments.length >= 1
+      ) {
+        const cb = unwrapParens(init.arguments[0]);
+        if (
+          (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) &&
+          ts.isBlock(cb.body)
+        ) {
+          replacedMemoBody = cb.body;
+        }
+      }
+    }
+
+    if (
+      mountLocalName &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === mountLocalName
+    ) {
+      foundMountCall = true;
+    }
+
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      if (node.text.includes("data-keploy-yt-embed")) {
+        foundYtTriggerSelector = true;
+      }
+      if (/youtube\.com\/embed/i.test(node.text)) {
+        foundStaticYoutubeEmbed = true;
+      }
+    } else if (
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      if (/youtube\.com\/embed/i.test(node.text)) {
+        foundStaticYoutubeEmbed = true;
+      }
+    }
+
+    if (ts.isJsxAttribute(node) && node.name.getText(sf) === "dangerouslySetInnerHTML") {
+      dangerousCount++;
+      const init = node.initializer;
+      if (!init || !ts.isJsxExpression(init) || !init.expression) {
+        errors.push(
+          "components/post-body.tsx has dangerouslySetInnerHTML without an inline {{ __html: ... }} object literal",
+        );
+      } else {
+        const expr = unwrapParens(init.expression);
+        if (!ts.isObjectLiteralExpression(expr) || expr.properties.length !== 1) {
+          errors.push(
+            "components/post-body.tsx has indirect or non-literal dangerouslySetInnerHTML expression",
+          );
+        } else {
+          const prop = expr.properties[0];
+          if (!ts.isPropertyAssignment(prop) || getPropertyNameText(prop.name) !== "__html") {
+            errors.push(
+              "components/post-body.tsx dangerouslySetInnerHTML object must assign a single __html property",
+            );
+          } else if (!isAllowedDangerousHtmlExpr(prop.initializer, sanitizeLocalName)) {
+            errors.push(
+              `unexpected dangerouslySetInnerHTML expression "${prop.initializer.getText(sf)}" — route raw HTML through replacedContent + sanitizePostEmbeds`,
+            );
+          }
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(postBodyFunc);
+
+  if (!replacedMemoBody) {
+    errors.push(
+      "components/post-body.tsx must compute replacedContent synchronously inside useMemo(() => { ... })",
+    );
+  } else if (sanitizeLocalName) {
+    const sanitizedVars = new Set<string>();
+    let foundSanitizedReturn = false;
+
+    for (const stmt of (replacedMemoBody as ts.Block).statements) {
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (!ts.isIdentifier(decl.name)) continue;
+          if (decl.initializer && isCallToIdentifier(decl.initializer, sanitizeLocalName)) {
+            sanitizedVars.add(decl.name.text);
+          } else {
+            sanitizedVars.delete(decl.name.text);
+          }
+        }
+      } else if (
+        ts.isExpressionStatement(stmt) &&
+        ts.isBinaryExpression(stmt.expression) &&
+        stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(stmt.expression.left)
+      ) {
+        const target = stmt.expression.left.text;
+        if (isCallToIdentifier(stmt.expression.right, sanitizeLocalName)) {
+          sanitizedVars.add(target);
+        } else {
+          sanitizedVars.delete(target);
+        }
+      } else if (ts.isReturnStatement(stmt) && stmt.expression) {
+        if (isEmptyStringLiteral(stmt.expression)) {
+          continue;
+        }
+        const retExpr = unwrapParens(stmt.expression);
+        const isDirect = isCallToIdentifier(retExpr, sanitizeLocalName);
+        const isSanitizedVar =
+          ts.isIdentifier(retExpr) && sanitizedVars.has(retExpr.text);
+        if (isDirect || isSanitizedVar) {
+          foundSanitizedReturn = true;
+        } else {
+          errors.push(
+            `components/post-body.tsx replacedContent returns "${retExpr.getText(sf)}" without assigning or returning sanitizePostEmbeds(...)`,
+          );
+        }
+      }
+    }
+
+    if (!foundSanitizedReturn) {
       errors.push(
-        `unexpected dangerouslySetInnerHTML expression "${expr}" — route raw HTML through replacedContent + sanitizePostEmbeds`,
+        "components/post-body.tsx must assign or return the result of sanitizePostEmbeds(...) inside replacedContent",
       );
     }
   }
 
-  if (!/mountYouTubeEmbed\s*\(/.test(code)) {
-    errors.push("components/post-body.tsx must wire mountYouTubeEmbed(...) for click-to-play YouTube embeds");
+  if (dangerousCount === 0) {
+    errors.push("components/post-body.tsx has no dangerouslySetInnerHTML sites to verify");
   }
-
-  if (!/data-keploy-yt-embed/.test(code)) {
-    errors.push("components/post-body.tsx must delegate clicks on [data-keploy-yt-embed] triggers");
+  if (!foundMountCall) {
+    errors.push(
+      "components/post-body.tsx must wire mountYouTubeEmbed(...) for click-to-play YouTube embeds",
+    );
   }
-
-  if (/youtube\.com\/embed/i.test(code)) {
+  if (!foundYtTriggerSelector) {
+    errors.push(
+      "components/post-body.tsx must delegate clicks on [data-keploy-yt-embed] triggers",
+    );
+  }
+  if (foundStaticYoutubeEmbed) {
     errors.push("components/post-body.tsx must not statically reference youtube.com/embed");
   }
 
@@ -128,6 +325,26 @@ export function validatePlaywrightWorkflowWiring(workflowYaml: string): string[]
   }
 
   return errors;
+}
+
+function fragmentContainsHtmlIframe(html: string, scriptingEnabled: boolean): boolean {
+  const frag = parseFragment(html, { scriptingEnabled });
+  let found = false;
+  const walk = (node: any) => {
+    if (found || !node) return;
+    if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) {
+      found = true;
+      return;
+    }
+    if (node.tagName === "template" && node.namespaceURI === HTML_NS && node.content) {
+      walk(node.content);
+    }
+    if (Array.isArray(node.childNodes)) {
+      for (const child of node.childNodes) walk(child);
+    }
+  };
+  walk(frag);
+  return found;
 }
 
 export function runEmbedSmokeChecks(): string[] {
@@ -149,11 +366,22 @@ export function runEmbedSmokeChecks(): string[] {
     '<!<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<?<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
     '</<!--x><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    `<div ="><iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'></iframe>">`,
+    '<script><!-- <script> </script><!-- </script><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<svg><title><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></title></svg>',
+    '<svg><style/></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<svg><![CDATA[> <!-- ]]></svg><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<noscript><!--</noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></noscript>',
+    '<math><style/></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
   ];
 
   for (const sample of samples) {
     const out = sanitizePostEmbeds(sample);
-    if (/<iframe\b/i.test(out)) {
+    if (
+      fragmentContainsHtmlIframe(out, true) ||
+      fragmentContainsHtmlIframe(out, false)
+    ) {
       errors.push(`sanitizePostEmbeds left a raw <iframe> for sample: ${sample}`);
     }
     if (/javascript:/i.test(out)) {
