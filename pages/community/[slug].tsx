@@ -20,7 +20,7 @@ import {
 import ContainerSlug from "../../components/containerSlug";
 import { useEffect, useMemo, useRef } from "react";
 import { useScroll, useSpringValue } from "@react-spring/web";
-import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND, REVALIDATE_VIDEO_RETRY } from "../../lib/isr";
 import { calculateReadingTime } from "../../utils/calculateReadingTime";
 import { AUTHOR_AVATAR_PLACEHOLDER, resolveAuthorAvatar } from "../../lib/constants";
 import dynamic from "next/dynamic";
@@ -30,6 +30,7 @@ import {
   getBreadcrumbListSchema,
   getFAQPageSchema,
   getSoftwareSourceCodeSchema,
+  getVideoObjectSchema,
   getDefinedTermSetSchema,
   SITE_URL,
 } from "../../lib/structured-data";
@@ -42,6 +43,8 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
+import { hasVideoSchemaFields } from "../../lib/youtube";
+import { getPostVideos } from "../../lib/youtube-server";
 
 // Apply all HTML transformations in one synchronous pass so the
 // transformed content is available at render time (SSR-friendly) and
@@ -65,7 +68,7 @@ const transformPostContent = (content: string, ppmaAuthorName: string) => {
     );
 };
 
-export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals }) {
+export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, videos }) {
   const router = useRouter();
   const { slug } = router.query;
   const morePosts = posts?.edges;
@@ -177,6 +180,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     [post?.content],
   );
   const tooltipTerms = post?.slug ? getTooltipsForSlug(post.slug) : [];
+  const schemaVideos = (videos || []).filter(hasVideoSchemaFields);
   const structuredData = [];
   if (post?.slug) {
     structuredData.push(
@@ -218,6 +222,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
         reviewerName: reviewAuthorName || undefined,
         reviewerImage: reviewAuthorImageUrl || undefined,
         reviewerDescription: reviewAuthorDescription || undefined,
+        videoCount: schemaVideos.length,
       }),
     );
     const howTo = getHowToSchema(post, postUrl, safeTitle, safeDescription);
@@ -231,6 +236,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     if (faqs.length) {
       structuredData.push(getFAQPageSchema(faqs, postUrl));
     }
+    schemaVideos.forEach((v, i) => structuredData.push(getVideoObjectSchema(v, postUrl, i)));
     for (const language of codeLanguages) {
       structuredData.push(
         getSoftwareSourceCodeSchema({ language, url: postUrl, name: `${safeTitle} — ${language} example` }),
@@ -313,6 +319,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
               }
               slug={slug}
               contentModals={contentModals}
+              videos={videos}
               categories={post?.categories}
             />
           </div>
@@ -400,6 +407,10 @@ export const getStaticProps: GetStaticProps = async ({
     // this request twice in total instead of twice per post.
     const authorDetails = await getReviewAuthors();
 
+    const { videos, retrySoon } = await getPostVideos(data.post?.content, {
+      // modifiedGmt has no offset in WPGraphQL; `modified` is site-local time.
+      modified: data.post?.modifiedGmt ? `${data.post.modifiedGmt}Z` : data.post?.modified,
+    });
     return {
       props: {
         preview,
@@ -407,8 +418,9 @@ export const getStaticProps: GetStaticProps = async ({
         posts: moreStories?.communityMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slug),
+        videos,
       },
-      revalidate: REVALIDATE_CONTENT,
+      revalidate: retrySoon ? REVALIDATE_VIDEO_RETRY : REVALIDATE_CONTENT,
     };
   } catch (error) {
     console.error("community/[slug] getStaticProps error:", error);

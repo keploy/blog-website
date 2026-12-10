@@ -12,6 +12,7 @@ import { getTooltipsForSlug } from "../config/keyword-tooltips";
 import type { ContentModalConfig } from "../config/content-modals";
 import { injectInlineMarkers } from "../lib/content-modals";
 import { normalizeContentLinks } from "../lib/normalize-content-links";
+import { replaceYouTubeEmbeds, type PostVideo } from "../lib/youtube";
 
 /* ── Heavy components: lazy-loaded to reduce initial JS bundle ── */
 // SSR stays on, so modal copy is still in the HTML; the chunk only loads on posts that have modals.
@@ -52,6 +53,7 @@ export default function PostBody({
   slug,
   categories,
   contentModals,
+  videos,
 }: {
   content: Post["content"];
   authorName: Post["ppmaAuthorName"];
@@ -62,6 +64,8 @@ export default function PostBody({
   categories?: Post["categories"];
   /** Resolved in getStaticProps so modal copy never ships in the client bundle. */
   contentModals?: ContentModalConfig[];
+  /** Resolved in getStaticProps (lib/youtube getPostVideos). */
+  videos?: PostVideo[];
 }) {
   const [tocItems, setTocItems] = useState([]);
   const [copySuccessList, setCopySuccessList] = useState([]);
@@ -232,8 +236,38 @@ export default function PostBody({
       }
     );
 
+    // Last, so the poster link skips the external-link rewrite above.
+    initialReplacedContent = replaceYouTubeEmbeds(initialReplacedContent, videos || []);
+
     return initialReplacedContent;
-  }, [content]);
+  }, [content, videos]);
+
+  // Click-to-load YouTube players: swap the poster link for the iframe on a plain click.
+  useEffect(() => {
+    const postBodyEl = document.getElementById("post-body-check");
+    if (!postBodyEl) return;
+    const handlePlay = (e: MouseEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a.blog-video__play[data-video-id]") : null;
+      const videoId = link?.dataset.videoId;
+      if (!link || !videoId || !/^[\w-]{11}$/.test(videoId)) return;
+      e.preventDefault();
+      const params = new URLSearchParams(link.dataset.videoParams || "");
+      params.set("autoplay", "1");
+      params.set("playsinline", "1");
+      if (!params.has("rel")) params.set("rel", "0");
+      const iframe = document.createElement("iframe");
+      iframe.src = `https://www.youtube-nocookie.com/embed/${videoId}?${params}`;
+      iframe.title = link.dataset.videoTitle || "YouTube video";
+      iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+      iframe.allowFullscreen = true;
+      iframe.referrerPolicy = "strict-origin-when-cross-origin";
+      link.replaceWith(iframe);
+      iframe.focus({ preventScroll: true });
+    };
+    postBodyEl.addEventListener("click", handlePlay);
+    return () => postBodyEl.removeEventListener("click", handlePlay);
+  }, []);
 
   useEffect(() => {
     const postBodyEl = document.getElementById('post-body-check');

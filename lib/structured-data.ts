@@ -1,6 +1,7 @@
 import { sanitizeAuthorSlug } from "../utils/sanitizeAuthorSlug";
 import { AUTHOR_AVATAR_PLACEHOLDER } from "./constants";
 import { decodeEntities } from "../utils/seo";
+import type { PostVideo } from "./youtube";
 
 // Match the placeholder by filename (e.g. "/author.webp") rather than its full
 // basePath'd or S3 path, so a basePath-less "/images/author.webp" is also
@@ -140,6 +141,11 @@ type BlogPostingInput = {
    * emitted as a comma-separated schema.org `keywords` string.
    */
   keywords?: string[];
+  /**
+   * How many VideoObject nodes the page emits (getVideoObjectSchema). The
+   * article links to each by @id (videoSchemaId).
+   */
+  videoCount?: number;
 };
 
 // Shared @id-reference nodes. The Keploy Organization and Blog are each emitted
@@ -407,6 +413,7 @@ export const getBlogPostingSchema = ({
   wordCount,
   readingTimeMinutes,
   keywords,
+  videoCount,
 }: BlogPostingInput) => {
   const providedAuthorName = Array.isArray(authorName) ? authorName[0] : authorName;
   const resolvedAuthorName = providedAuthorName || AUTHOR_FALLBACK_NAME;
@@ -583,6 +590,40 @@ export const getBlogPostingSchema = ({
     { "@type": "SoftwareApplication", "@id": SOFTWARE_ID, name: ORG_NAME },
   ];
 
+  if (videoCount && videoCount > 0) {
+    const refs = Array.from({ length: videoCount }, (_, i) => ({ "@id": videoSchemaId(url, i) }));
+    schema.video = refs.length === 1 ? refs[0] : refs;
+  }
+
+  return schema;
+};
+
+const KEPLOY_YOUTUBE_CHANNEL_ID = "UC6OTg7F4o0WkmNtSoob34lg";
+
+export const videoSchemaId = (url: string, index: number) => `${url}#video${index ? `-${index + 1}` : ""}`;
+
+/**
+ * VideoObject for a YouTube video embedded in the post (lib/youtube.ts). Only
+ * call it for videos with hasVideoSchemaFields: Google's required name,
+ * thumbnailUrl and uploadDate all come from the YouTube Data API, so nothing is
+ * guessed. No contentUrl: that must be the media file itself, and YouTube only
+ * gives us the player, so embedUrl carries it.
+ */
+export const getVideoObjectSchema = (video: PostVideo, url: string, index = 0) => {
+  const schema: Record<string, unknown> = {
+    "@context": SCHEMA_CONTEXT,
+    "@type": "VideoObject",
+    "@id": videoSchemaId(url, index),
+    name: video.title,
+    thumbnailUrl: video.thumbnailUrl,
+    uploadDate: video.uploadDate,
+    embedUrl: `https://www.youtube.com/embed/${video.youtubeId}`,
+    isPartOf: { "@type": "WebPage", "@id": url },
+  };
+  // Only Keploy's own channel is credited to Keploy; other channels' videos get no creator.
+  if (video.channelId === KEPLOY_YOUTUBE_CHANNEL_ID) schema.creator = orgReference();
+  if (video.description) schema.description = video.description;
+  if (video.duration) schema.duration = video.duration;
   return schema;
 };
 
