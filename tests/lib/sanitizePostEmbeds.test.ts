@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { parseFragment } from "parse5";
+import { defaultTreeAdapter, html as parse5Html, parseFragment } from "parse5";
 import {
   buildYouTubeNoCookieEmbedUrl,
   buildYouTubeWatchUrl,
@@ -18,9 +18,35 @@ import {
 } from "../../lib/sanitize-post-embeds";
 import {
   runEmbedSmokeChecks,
+  validateCspHeaders,
   validatePlaywrightWorkflowWiring,
   validatePostBodyEmbedWiring,
 } from "../../scripts/validate-post-embeds";
+
+const HTML_NS = parse5Html.NS.HTML;
+const EMBED_TAGS = new Set(["iframe", "object", "embed"]);
+
+function parseDivFragment(markup: string, scriptingEnabled: boolean) {
+  const divContext = defaultTreeAdapter.createElement("div", HTML_NS, []);
+  return parseFragment(divContext, markup, { scriptingEnabled });
+}
+
+function countHtmlEmbeds(markup: string, scriptingEnabled: boolean): number {
+  const frag = parseDivFragment(markup, scriptingEnabled);
+  let count = 0;
+  const walk = (node: any) => {
+    if (!node) return;
+    if (EMBED_TAGS.has(node.tagName) && node.namespaceURI === HTML_NS) count++;
+    if (node.tagName === "template" && node.namespaceURI === HTML_NS && node.content) {
+      walk(node.content);
+    }
+    if (Array.isArray(node.childNodes)) {
+      for (const c of node.childNodes) walk(c);
+    }
+  };
+  walk(frag);
+  return count;
+}
 
 test("rewrites www.youtube.com/embed iframe to click-to-play card with zero iframes", () => {
   const input =
@@ -246,13 +272,15 @@ test("preserves non-iframe HTML (paragraphs, headings, code blocks, comments) in
   assert.equal(sanitizePostEmbeds(input), input);
 });
 
-test("mountYouTubeEmbed builds a youtube-nocookie iframe only for valid video IDs", () => {
+test("mountYouTubeEmbed builds a youtube-nocookie iframe only for valid video IDs and moves focus to it", () => {
   const created: Record<string, unknown>[] = [];
+  const callOrder: string[] = [];
   const replacedWith: unknown[][] = [];
   const addedClasses: string[] = [];
 
   const card = {
     replaceChildren: (...nodes: unknown[]) => {
+      callOrder.push("replaceChildren");
       replacedWith.push(nodes);
     },
     classList: {
@@ -269,7 +297,12 @@ test("mountYouTubeEmbed builds a youtube-nocookie iframe only for valid video ID
       parentElement: card,
       ownerDocument: {
         createElement: (tag: string) => {
-          const el: Record<string, unknown> = { tagName: tag.toUpperCase() };
+          const el: Record<string, unknown> = {
+            tagName: tag.toUpperCase(),
+            focus: () => {
+              callOrder.push("focus");
+            },
+          };
           created.push(el);
           return el;
         },
@@ -296,8 +329,14 @@ test("mountYouTubeEmbed builds a youtube-nocookie iframe only for valid video ID
   assert.equal(iframe.title, "Redo Guide");
   assert.equal(iframe.allowFullscreen, true);
   assert.equal(iframe.referrerPolicy, "strict-origin-when-cross-origin");
+  assert.equal(iframe.tabIndex, -1);
   assert.equal(replacedWith.length, 1);
   assert.deepEqual(addedClasses, ["keploy-yt-embed-active"]);
+  assert.deepEqual(
+    callOrder,
+    ["replaceChildren", "focus"],
+    "must attach iframe before focusing it",
+  );
 });
 
 test("falls back to safe external link for non-video YouTube URLs and supports data-src / unquoted src", () => {
@@ -826,13 +865,70 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
 
   // Negative check: guard must fail if an indirect dangerouslySetInnerHTML={obj} is added
   const indirect = source.replace(
-    "dangerouslySetInnerHTML={{ __html: beforeAndBlock }}",
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(beforeAndBlock) }}",
     "dangerouslySetInnerHTML={rawHtmlObj}",
   );
   assert.notEqual(indirect, source);
   assert.ok(
     validatePostBodyEmbedWiring(indirect).length > 0,
     "guard must reject indirect dangerouslySetInnerHTML expression",
+  );
+
+  // Negative check: guard must reject unsanitized split slices at dangerouslySetInnerHTML sinks
+  const unsanitizedBeforeAndBlock = source.replace(
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(beforeAndBlock) }}",
+    "dangerouslySetInnerHTML={{ __html: beforeAndBlock }}",
+  );
+  assert.notEqual(unsanitizedBeforeAndBlock, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(unsanitizedBeforeAndBlock).length > 0,
+    "guard must reject unsanitized beforeAndBlock at dangerouslySetInnerHTML sink",
+  );
+
+  const unsanitizedInjectInline = source.replace(
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(injectInline(html)) }}",
+    "dangerouslySetInnerHTML={{ __html: injectInline(html) }}",
+  );
+  assert.notEqual(unsanitizedInjectInline, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(unsanitizedInjectInline).length > 0,
+    "guard must reject unsanitized injectInline(html) at dangerouslySetInnerHTML sink",
+  );
+
+  const regexSplitAtSink = source.replace(
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(injectInline(html)) }}",
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(html).split('<pre>')[0] }}",
+  );
+  assert.notEqual(regexSplitAtSink, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(regexSplitAtSink).length > 0,
+    "guard must reject post-sanitization .split() at dangerouslySetInnerHTML sink",
+  );
+
+  const sliceAtSink = source.replace(
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(injectInline(html)) }}",
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(html).slice(0, 100) }}",
+  );
+  assert.notEqual(sliceAtSink, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(sliceAtSink).length > 0,
+    "guard must reject post-sanitization .slice() at dangerouslySetInnerHTML sink",
+  );
+
+  const replaceAtSink = source.replace(
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(injectInline(html)) }}",
+    "dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(html).replace(/x/g, 'y') }}",
+  );
+  assert.notEqual(replaceAtSink, source);
+  assert.ok(
+    validatePostBodyEmbedWiring(replaceAtSink).length > 0,
+    "guard must reject post-sanitization .replace() at dangerouslySetInnerHTML sink",
+  );
+
+  const outsideHelperSink = `${source}\nfunction Helper({ raw }: { raw: string }) { return <div dangerouslySetInnerHTML={{ __html: raw }} />; }\n`;
+  assert.ok(
+    validatePostBodyEmbedWiring(outsideHelperSink).length > 0,
+    "guard must reject unsanitized dangerouslySetInnerHTML outside PostBody",
   );
 
   // Positive check: $-prefixed identifier in replacedContent return is escaped safely
@@ -848,4 +944,326 @@ test("static guard verifies components/post-body.tsx routes HTML through sanitiz
     [],
     "guard must support $-prefixed returned identifier names",
   );
+});
+
+test("parses in <div> fragment context so leading table/column/frame tags cannot hide embeds", () => {
+  const YT = "https://www.youtube.com/embed/PUgwmeYPKR4";
+  const cases = [
+    { name: "leading <col>", html: `<col><iframe src="${YT}"></iframe><p>Post body.</p>` },
+    { name: "text before <col>", html: `Intro text <col><iframe src="${YT}"></iframe><p>Post body.</p>` },
+    { name: "comment before <col>", html: `<!-- wp:html --><col><iframe src="${YT}"></iframe><p>Post body.</p>` },
+    { name: "uppercase <COL> with attrs", html: `<COL SPAN=2><IFRAME TITLE=x SRC=${YT}></IFRAME>` },
+    { name: "leading <td>", html: `<td><iframe src="${YT}"></iframe><p>Cell</p>` },
+    { name: "leading <tr>", html: `<tr><iframe src="${YT}"></iframe><p>Row</p>` },
+    { name: "leading <caption>", html: `<caption><iframe src="${YT}"></iframe><p>Cap</p>` },
+    { name: "leading <colgroup>", html: `<colgroup><iframe src="${YT}"></iframe><p>Grp</p>` },
+    { name: "leading <thead>", html: `<thead><iframe src="${YT}"></iframe>` },
+    { name: "leading <tbody>", html: `<tbody><iframe src="${YT}"></iframe>` },
+    { name: "leading <tfoot>", html: `<tfoot><iframe src="${YT}"></iframe>` },
+    { name: "leading <th>", html: `<th><iframe src="${YT}"></iframe>` },
+    { name: "leading <frame>", html: `<frame><iframe src="${YT}"></iframe>` },
+    { name: "leading <col> inside <noscript>", html: `<noscript><col><iframe src="${YT}"></iframe></noscript>` },
+  ];
+
+  for (const tc of cases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(countHtmlEmbeds(out, true), 0, `${tc.name}: JS-on <div> DOM must have 0 embeds`);
+    assert.equal(countHtmlEmbeds(out, false), 0, `${tc.name}: JS-off <div> DOM must have 0 embeds`);
+    assert.match(out, /data-keploy-yt-embed="PUgwmeYPKR4"/, `${tc.name}: must rewrite YouTube embed`);
+    assert.equal(sanitizePostEmbeds(out), out, `${tc.name}: must be idempotent`);
+  }
+});
+
+test("re-sanitizing regex-split PostBody chunks prevents <pre>-in-comment, textarea, and attribute breakout", () => {
+  const YT = "https://www.youtube.com/embed/PUgwmeYPKR4";
+  const splitPayloads = [
+    {
+      name: "<pre> inside HTML comment",
+      html: `<p>Before.</p><!-- old <pre>x</pre> <iframe src="${YT}"></iframe> --><p>After.</p>`,
+    },
+    {
+      name: "<pre> inside <textarea>",
+      html: `<textarea><pre>x</pre><iframe src="${YT}"></iframe></textarea><p>After.</p>`,
+    },
+    {
+      name: "<pre> inside attribute value",
+      html: `<p><a title="<pre>x</pre><iframe src='${YT}'></iframe>">t</a></p><p>After.</p>`,
+    },
+    {
+      name: "<pre> inside comment before <object>",
+      html: `<p>Before.</p><!-- <pre>x</pre> <object data="${YT}" type="text/html"></object> --><p>After.</p>`,
+    },
+    {
+      name: "<pre> inside textarea before <embed>",
+      html: `<textarea><pre>x</pre><embed src="${YT}" type="text/html"></textarea>`,
+    },
+  ];
+
+  for (const tc of splitPayloads) {
+    const whole = sanitizePostEmbeds(tc.html);
+    const parts = whole.split(/(<pre[\s\S]*?<\/pre>)/gm);
+    assert.ok(parts.length > 1, `${tc.name}: payload must trigger PostBody <pre> split`);
+
+    for (const part of parts) {
+      if (/<pre[\s\S]*?<\/pre>/.test(part)) continue;
+      const sinkSafe = sanitizePostEmbeds(part);
+      assert.equal(
+        countHtmlEmbeds(sinkSafe, true),
+        0,
+        `${tc.name}: JS-on chunk must have 0 raw embeds`,
+      );
+      assert.equal(
+        countHtmlEmbeds(sinkSafe, false),
+        0,
+        `${tc.name}: JS-off chunk must have 0 raw embeds`,
+      );
+    }
+  }
+});
+
+test("rewrites <object> and <embed> elements with the same YouTube/link/strip policy as <iframe>", () => {
+  const YT = "https://www.youtube.com/embed/PUgwmeYPKR4";
+
+  const ytObject = `<p>Obj:</p><object data="${YT}" type="text/html" width="560" height="315" title="Object Demo"></object>`;
+  const outYtObject = sanitizePostEmbeds(ytObject);
+  assert.equal(countHtmlEmbeds(outYtObject, true), 0);
+  assert.equal(countHtmlEmbeds(outYtObject, false), 0);
+  assert.match(outYtObject, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+  assert.match(outYtObject, /data-keploy-yt-title="Object Demo"/);
+
+  const ytEmbed = `<p>Emb:</p><embed src="${YT}" type="text/html" width="560" height="315">`;
+  const outYtEmbed = sanitizePostEmbeds(ytEmbed);
+  assert.equal(countHtmlEmbeds(outYtEmbed, true), 0);
+  assert.equal(countHtmlEmbeds(outYtEmbed, false), 0);
+  assert.match(outYtEmbed, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+
+  const legacyParamObj = `<object width="560" height="315"><param name="movie" value="https://www.youtube.com/v/PUgwmeYPKR4"></param><embed src="https://www.youtube.com/v/PUgwmeYPKR4"></object>`;
+  const outLegacyObj = sanitizePostEmbeds(legacyParamObj);
+  assert.equal(countHtmlEmbeds(outLegacyObj, true), 0);
+  assert.equal(countHtmlEmbeds(outLegacyObj, false), 0);
+  assert.match(outLegacyObj, /data-keploy-yt-embed="PUgwmeYPKR4"/);
+
+  const codepenObj = `<object data="https://codepen.io/keploy/embed/demo" type="text/html"></object>`;
+  const outCodepenObj = sanitizePostEmbeds(codepenObj);
+  assert.equal(countHtmlEmbeds(outCodepenObj, true), 0);
+  assert.match(
+    outCodepenObj,
+    /<a\b[^>]*href="https:\/\/codepen\.io\/keploy\/embed\/demo"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*>Open embedded content<\/a>/,
+  );
+
+  const codepenEmbed = `<embed src="https://codepen.io/keploy/embed/demo" type="text/html">`;
+  const outCodepenEmbed = sanitizePostEmbeds(codepenEmbed);
+  assert.equal(countHtmlEmbeds(outCodepenEmbed, true), 0);
+  assert.match(
+    outCodepenEmbed,
+    /<a\b[^>]*href="https:\/\/codepen\.io\/keploy\/embed\/demo"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*>Open embedded content<\/a>/,
+  );
+
+  const unsafeCases = [
+    `<object data="javascript:alert(1)"></object>`,
+    `<object data="javascript:alert(1)"><param name="movie" value="https://www.youtube.com/v/PUgwmeYPKR4"></object>`,
+    `<object data="data:text/html,<script>alert(1)</script>"></object>`,
+    `<object></object>`,
+    `<embed src="javascript:alert(1)">`,
+    `<embed src="vbscript:msgbox(1)">`,
+    `<embed src="data:image/svg+xml,<svg/>">`,
+    `<embed>`,
+  ];
+  for (const unsafe of unsafeCases) {
+    const out = sanitizePostEmbeds(`<p>Keep</p>${unsafe}<p>End</p>`);
+    assert.equal(countHtmlEmbeds(out, true), 0, `unsafe must strip: ${unsafe}`);
+    assert.equal(countHtmlEmbeds(out, false), 0, `unsafe JS-off must strip: ${unsafe}`);
+    assert.equal(/javascript:|vbscript:|data:text\/html/i.test(out), false, `no unsafe URI: ${unsafe}`);
+    assert.equal(/data-keploy-yt-embed=/i.test(out), false, `no fallback to param on unsafe data: ${unsafe}`);
+    assert.match(out, /<p>Keep<\/p>/);
+    assert.match(out, /<p>End<\/p>/);
+  }
+
+  const contextCases = [
+    `<col><object data="${YT}" type="text/html"></object>`,
+    `<col><embed src="${YT}" type="text/html">`,
+    `<noscript><object data="${YT}"></object></noscript>`,
+    `<template><embed src="${YT}"></template>`,
+    `<svg><foreignObject><object data="${YT}"></object></foreignObject></svg>`,
+  ];
+  for (const html of contextCases) {
+    const out = sanitizePostEmbeds(html);
+    assert.equal(countHtmlEmbeds(out, true), 0, `JS-on 0 embeds for: ${html}`);
+    assert.equal(countHtmlEmbeds(out, false), 0, `JS-off 0 embeds for: ${html}`);
+    assert.equal(sanitizePostEmbeds(out), out, `idempotent for: ${html}`);
+  }
+});
+
+test("CSP headers in next.config.js and vercel.json set object-src 'none' and restrict YouTube frame-src to youtube-nocookie", () => {
+  const nextConfigPath = path.resolve(__dirname, "../../next.config.js");
+  const vercelJsonPath = path.resolve(__dirname, "../../vercel.json");
+  const nextConfig = fs.readFileSync(nextConfigPath, "utf8");
+  const vercelJson = fs.readFileSync(vercelJsonPath, "utf8");
+
+  assert.deepEqual(validateCspHeaders(nextConfig, vercelJson), []);
+
+  const withoutObjectSrc = nextConfig.replace(/object-src\s+'none';/i, "");
+  assert.notEqual(withoutObjectSrc, nextConfig);
+  assert.ok(
+    validateCspHeaders(withoutObjectSrc, vercelJson).length > 0,
+    "CSP guard must reject next.config.js missing object-src 'none'",
+  );
+
+  const readdedYoutubeNext = nextConfig.replace(
+    /(frame-src[^;]*?)(https:\/\/www\.youtube-nocookie\.com)/,
+    "$1https://www.youtube.com $2",
+  );
+  assert.notEqual(readdedYoutubeNext, nextConfig);
+  assert.ok(
+    validateCspHeaders(readdedYoutubeNext, vercelJson).length > 0,
+    "CSP guard must reject www.youtube.com in next.config.js frame-src",
+  );
+
+  const withoutVercelObjectSrc = vercelJson.replace(/object-src\s+'none';/i, "");
+  assert.notEqual(withoutVercelObjectSrc, vercelJson);
+  assert.ok(
+    validateCspHeaders(nextConfig, withoutVercelObjectSrc).length > 0,
+    "CSP guard must reject vercel.json missing object-src 'none'",
+  );
+
+  const readdedYoutubeVercel = vercelJson.replace(
+    /(frame-src[^;]*?)(https:\/\/www\.youtube-nocookie\.com)/,
+    "$1https://*.youtube.com $2",
+  );
+  assert.notEqual(readdedYoutubeVercel, vercelJson);
+  assert.ok(
+    validateCspHeaders(nextConfig, readdedYoutubeVercel).length > 0,
+    "CSP guard must reject *.youtube.com in vercel.json frame-src",
+  );
+});
+
+test("YouTube Play button CSS colors meet WCAG 2.1 AA contrast ratio (>= 4.5:1)", () => {
+  const cssPath = path.resolve(__dirname, "../../components/post-body.module.css");
+  const css = fs.readFileSync(cssPath, "utf8");
+
+  const hexToRelativeLuminance = (hex: string): number => {
+    const clean = hex.replace("#", "").trim();
+    assert.equal(clean.length, 6, `expected 6-digit hex color, got ${hex}`);
+    const channels = [0, 2, 4].map((offset) => {
+      const srgb = parseInt(clean.slice(offset, offset + 2), 16) / 255;
+      return srgb <= 0.04045 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+
+  const contrastRatio = (hexA: string, hexB: string): number => {
+    const l1 = hexToRelativeLuminance(hexA);
+    const l2 = hexToRelativeLuminance(hexB);
+    const lighter = Math.max(l1, l2);
+    const darker = Math.min(l1, l2);
+    return (lighter + 0.05) / (darker + 0.05);
+  };
+
+  const playBlock = css.match(/\.keploy-yt-embed-play\)\s*\{([\s\S]*?)\}/);
+  assert.ok(playBlock, "must find .keploy-yt-embed-play CSS rule");
+  const bgMatch = playBlock[1].match(/background-color:\s*(#[0-9a-fA-F]{6})\b/);
+  const fgMatch = playBlock[1].match(/(?:^|[\s;])color:\s*(#[0-9a-fA-F]{6})\b/);
+  assert.ok(bgMatch && fgMatch, "must declare hex background-color and color on Play button");
+
+  const defaultRatio = contrastRatio(fgMatch[1], bgMatch[1]);
+  assert.ok(
+    defaultRatio >= 4.5,
+    `Play button contrast (${fgMatch[1]} on ${bgMatch[1]}) must be >= 4.5:1, got ${defaultRatio.toFixed(2)}:1`,
+  );
+
+  const hoverBlock = css.match(/\.keploy-yt-embed-play:hover\)\s*\{([\s\S]*?)\}/);
+  assert.ok(hoverBlock, "must find .keploy-yt-embed-play:hover CSS rule");
+  const hoverBgMatch = hoverBlock[1].match(/background-color:\s*(#[0-9a-fA-F]{6})\b/);
+  assert.ok(hoverBgMatch, "must declare hex background-color on Play button hover");
+
+  const hoverRatio = contrastRatio(fgMatch[1], hoverBgMatch[1]);
+  assert.ok(
+    hoverRatio >= 4.5,
+    `Play button hover contrast (${fgMatch[1]} on ${hoverBgMatch[1]}) must be >= 4.5:1, got ${hoverRatio.toFixed(2)}:1`,
+  );
+});
+
+test("neutralizes </noscript> inside rewritten noscript subtrees so arbitrary markup cannot break out", () => {
+  const xssBreakout =
+    '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>' +
+    '<p title="&lt;/noscript&gt;&lt;img src=x onerror=alert(1)&gt;"></p></noscript>';
+  const outXss = sanitizePostEmbeds(xssBreakout);
+
+  assert.equal(countHtmlEmbeds(outXss, true), 0);
+  assert.equal(countHtmlEmbeds(outXss, false), 0);
+  assert.equal(sanitizePostEmbeds(outXss), outXss);
+
+  // In JS-on parsing, <noscript> contents remain inert rawtext — neither <img>
+  // nor onerror nor any extra elements may break out into the live DOM.
+  const jsOnFrag = parseDivFragment(outXss, true);
+  const topElements: any[] = [];
+  const collect = (node: any) => {
+    if (!node) return;
+    if (node.tagName) topElements.push(node);
+    if (Array.isArray(node.childNodes)) {
+      for (const c of node.childNodes) collect(c);
+    }
+  };
+  collect(jsOnFrag);
+
+  assert.equal(
+    topElements.some((el) => el.tagName === "img"),
+    false,
+    "decoded </noscript> attribute must never break out an <img> element into JS-on DOM",
+  );
+  assert.equal(
+    topElements.some((el) =>
+      (el.attrs || []).some((a: { name: string }) => a.name.toLowerCase() === "onerror"),
+    ),
+    false,
+    "decoded </noscript> attribute must never expose an onerror attribute",
+  );
+  assert.equal(
+    topElements.some((el) =>
+      (el.attrs || []).some((a: { name: string }) => a.name.toLowerCase() === "data-keploy-yt-card"),
+    ),
+    false,
+    "rewritten card inside <noscript> must remain inside <noscript> when JS is enabled",
+  );
+
+  // Same check when the attribute payload tries to break out a second iframe:
+  const iframeBreakout =
+    '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>' +
+    `<p title="&lt;/noscript&gt;&lt;iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'&gt;&lt;/iframe&gt;"></p></noscript>`;
+  const outIframe = sanitizePostEmbeds(iframeBreakout);
+  const jsOnIframeEls: any[] = [];
+  const collect2 = (node: any) => {
+    if (!node) return;
+    if (node.tagName) jsOnIframeEls.push(node);
+    if (Array.isArray(node.childNodes)) {
+      for (const c of node.childNodes) collect2(c);
+    }
+  };
+  collect2(parseDivFragment(outIframe, true));
+  assert.equal(
+    jsOnIframeEls.some((el) =>
+      (el.attrs || []).some((a: { name: string }) => a.name.toLowerCase() === "data-keploy-yt-card"),
+    ),
+    false,
+    "decoded </noscript> iframe payload must not break out and spawn a live card outside <noscript>",
+  );
+});
+
+test("fails closed by escaping remaining embed tags when adversarial mXSS nesting exceeds pass budget", () => {
+  // Each <form><math><mtext></form><form><mglyph><style></math> layer reveals
+  // one deeper <iframe> on every parse/serialize roundtrip. 14 chained layers
+  // exceed MAX_SANITIZE_PASSES (6 iterations x 2 scripting modes = 12 steps),
+  // exercising the fail-closed escape path directly.
+  const layer =
+    '<iframe src="https://example.org/layer"></iframe>' +
+    "<form><math><mtext></form><form><mglyph><style></math>";
+  const deepPayload =
+    layer.repeat(14) +
+    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+
+  const out = sanitizePostEmbeds(deepPayload);
+  assert.equal(countHtmlEmbeds(out, true), 0, "fail-closed output must have 0 JS-on embeds");
+  assert.equal(countHtmlEmbeds(out, false), 0, "fail-closed output must have 0 JS-off embeds");
+  assert.equal(sanitizePostEmbeds(out), out, "fail-closed output must be idempotent");
+  assert.match(out, /&lt;iframe\b/i, "must trigger fail-closed escaping when pass budget is exhausted");
 });

@@ -442,6 +442,11 @@
   border: 0;
 }
 
+.content :global(.keploy-yt-embed-frame:focus-visible) {
+  outline: 2px solid #fdba74;
+  outline-offset: -2px;
+}
+
 .content :global(.keploy-yt-embed-header) {
   display: flex;
   flex-direction: column;
@@ -479,7 +484,7 @@
   padding: 0.625rem 1.25rem;
   border: 0;
   border-radius: 9999px;
-  background-color: #f97316;
+  background-color: #c2410c;
   color: #ffffff;
   font: inherit;
   font-size: 0.9375rem;
@@ -489,7 +494,7 @@
 }
 
 .content :global(.keploy-yt-embed-play:hover) {
-  background-color: #ea580c;
+  background-color: #9a3412;
 }
 
 .content :global(.keploy-yt-embed-play:focus-visible) {

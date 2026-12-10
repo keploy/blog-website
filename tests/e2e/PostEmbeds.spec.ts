@@ -1,22 +1,55 @@
 import { test, expect } from '@playwright/test';
 
-const buildFixtureUrl = (baseURL?: string) =>
+const buildFixtureUrl = (slug: string, baseURL?: string) =>
   baseURL
-    ? `${baseURL.replace(/\/$/, '')}/community/embed-consent-e2e-fixture`
-    : 'http://localhost:3000/blog/community/embed-consent-e2e-fixture';
+    ? `${baseURL.replace(/\/$/, '')}/community/${slug}`
+    : `http://localhost:3000/blog/community/${slug}`;
+
+function stripNextData(html: string): string {
+  return html.replace(/<script\s+id="__NEXT_DATA__"[^>]*>[\s\S]*?<\/script>/i, '');
+}
+
+function parseRgbChannels(cssColor: string): [number, number, number] {
+  const match = cssColor.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (!match) {
+    throw new Error(`Unexpected CSS rgb color: ${cssColor}`);
+  }
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function wcagContrastRatio(rgbA: string, rgbB: string): number {
+  const lum = (rgb: string) => {
+    const [r, g, b] = parseRgbChannels(rgb).map((c) => {
+      const s = c / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const l1 = lum(rgbA);
+  const l2 = lum(rgbB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
 
 test.describe('Post Body Third-Party Embed Sanitization', () => {
-  test('SSR HTML renders zero raw iframes and rewrites YouTube and third-party embeds', async ({ request, baseURL }) => {
-    const res = await request.get(buildFixtureUrl(baseURL));
+  test('SSR HTML renders zero raw embeds, rewrites YouTube/CodePen, and serves hardened CSP headers', async ({ request, baseURL }) => {
+    const res = await request.get(buildFixtureUrl('embed-consent-e2e-fixture', baseURL));
     expect(res.status()).toBe(200);
-    const html = await res.text();
-    const renderedHtml = html.replace(
-      /<script\s+id="__NEXT_DATA__"[^>]*>[\s\S]*?<\/script>/i,
-      '',
-    );
 
-    expect(html).not.toMatch(/<iframe\b/i);
-    expect(renderedHtml).not.toMatch(/<iframe\b/i);
+    const csp = res.headers()['content-security-policy'] || '';
+    expect(csp).toMatch(/(?:^|;\s*)object-src\s+'none'(?:\s*;|$)/i);
+    const frameSrcMatch = csp.match(/(?:^|;\s*)frame-src\s+([^;]+)/i);
+    expect(frameSrcMatch).not.toBeNull();
+    const frameSrcTokens = frameSrcMatch![1].trim().split(/\s+/);
+    expect(frameSrcTokens).toContain('https://www.youtube-nocookie.com');
+    expect(frameSrcTokens).not.toContain('https://www.youtube.com');
+    expect(frameSrcTokens).not.toContain('https://youtube.com');
+    expect(frameSrcTokens).not.toContain('https://*.youtube.com');
+
+    const html = await res.text();
+    const renderedHtml = stripNextData(html);
+
+    expect(html).not.toMatch(/<(?:iframe|object|embed)\b/i);
+    expect(renderedHtml).not.toMatch(/<(?:iframe|object|embed)\b/i);
     expect(renderedHtml).toContain('data-keploy-yt-embed="PUgwmeYPKR4"');
     expect(renderedHtml).toContain('data-keploy-yt-start="15"');
     expect(renderedHtml).toContain('https://www.youtube.com/watch?v=PUgwmeYPKR4');
@@ -24,7 +57,7 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
     expect(renderedHtml).not.toMatch(/javascript:/i);
   });
 
-  test('loads zero YouTube/CodePen requests on initial render and mounts youtube-nocookie iframe only on click', async ({ page, baseURL }) => {
+  test('loads zero YouTube/CodePen requests on initial render, meets Play button contrast, and moves focus to youtube-nocookie iframe on activation', async ({ page, baseURL }) => {
     const thirdPartyEmbedRequests: string[] = [];
     const youtubeCookieDomainRequests: string[] = [];
 
@@ -54,19 +87,27 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
       await route.continue();
     });
 
-    await page.goto(buildFixtureUrl(baseURL), { waitUntil: 'domcontentloaded' });
+    await page.goto(buildFixtureUrl('embed-consent-e2e-fixture', baseURL), {
+      waitUntil: 'domcontentloaded',
+    });
 
     const postContent = page.getByTestId('post-content');
     await expect(postContent).toBeVisible({ timeout: 15000 });
 
-    // Zero raw iframes in initial DOM and zero third-party embed network calls
-    await expect(postContent.locator('iframe')).toHaveCount(0);
+    // Zero raw embeds in initial DOM and zero third-party embed network calls
+    await expect(postContent.locator('iframe, object, embed')).toHaveCount(0);
     expect(thirdPartyEmbedRequests).toEqual([]);
 
-    // YouTube placeholder card has Play video button and Watch on YouTube fallback
+    // YouTube placeholder card has Play video button with WCAG AA contrast >= 4.5:1
     const playButton = postContent.locator('button[data-keploy-yt-embed="PUgwmeYPKR4"]');
     await expect(playButton).toBeVisible();
     await expect(playButton).toContainText('Play video');
+
+    const playColors = await playButton.evaluate((el) => {
+      const cs = window.getComputedStyle(el);
+      return { color: cs.color, backgroundColor: cs.backgroundColor };
+    });
+    expect(wcagContrastRatio(playColors.color, playColors.backgroundColor)).toBeGreaterThanOrEqual(4.5);
 
     const watchLink = postContent.locator('a.keploy-yt-embed-link');
     await expect(watchLink).toBeVisible();
@@ -88,8 +129,10 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
     await expect(page.getByTestId('code-block').first()).toBeVisible();
     await expect(page.getByTestId('copy-button').first()).toBeVisible();
 
-    // Clicking "Play video" mounts a youtube-nocookie.com iframe
-    await playButton.click();
+    // Activating "Play video" via keyboard mounts a youtube-nocookie.com iframe
+    // and moves keyboard focus directly onto the newly mounted iframe
+    await playButton.focus();
+    await page.keyboard.press('Enter');
 
     const mountedFrame = postContent.locator('[data-keploy-yt-card="PUgwmeYPKR4"] iframe');
     await expect(mountedFrame).toHaveCount(1);
@@ -97,6 +140,12 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
       'src',
       'https://www.youtube-nocookie.com/embed/PUgwmeYPKR4?autoplay=1&rel=0&start=15',
     );
+    const activeIsMountedFrame = await page.evaluate(() => {
+      const frame = document.querySelector('[data-keploy-yt-card="PUgwmeYPKR4"] iframe');
+      return frame !== null && document.activeElement === frame;
+    });
+    expect(activeIsMountedFrame).toBe(true);
+
     await expect
       .poll(() =>
         thirdPartyEmbedRequests.some((url) =>
@@ -107,5 +156,103 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
       )
       .toBe(true);
     expect(youtubeCookieDomainRequests).toEqual([]);
+  });
+
+  test('rewrites <object> and <embed> elements with zero raw plugin tags or requests on load', async ({
+    browser,
+    request,
+    baseURL,
+  }) => {
+    const url = buildFixtureUrl('embed-object-embed-fixture', baseURL);
+    const res = await request.get(url);
+    expect(res.status()).toBe(200);
+    const renderedHtml = stripNextData(await res.text());
+    expect(renderedHtml).not.toMatch(/<(?:iframe|object|embed)\b/i);
+    expect(renderedHtml).not.toMatch(/javascript:/i);
+
+    for (const javaScriptEnabled of [true, false]) {
+      const context = await browser.newContext({ javaScriptEnabled });
+      const embedRequests: string[] = [];
+      await context.route('**/*', async (route) => {
+        const reqUrl = route.request().url();
+        if (
+          /^https?:\/\/([^/]*\.)?(youtube\.com|youtu\.be|ytimg\.com|googlevideo\.com|codepen\.io)\//i.test(
+            reqUrl,
+          )
+        ) {
+          embedRequests.push(reqUrl);
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+
+      const page = await context.newPage();
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      const postContent = page.getByTestId('post-content');
+      await expect(postContent).toBeVisible({ timeout: 15000 });
+      await expect(postContent.locator('iframe, object, embed')).toHaveCount(0);
+      await expect(postContent.locator('button[data-keploy-yt-embed="PUgwmeYPKR4"]')).toHaveCount(1);
+      await expect(
+        postContent.locator('a.keploy-embed-fallback-link[href="https://codepen.io/keploy/embed/demo-pen"]'),
+      ).toHaveCount(1);
+      expect(embedRequests).toEqual([]);
+      await context.close();
+    }
+  });
+
+  test('blocks leading <col> and <pre>-split comment, textarea, and attribute embed bypasses in SSR, JS-on, and JS-off Chromium', async ({
+    browser,
+    request,
+    baseURL,
+  }) => {
+    const slugs = [
+      'embed-col-leading-fixture',
+      'embed-split-comment-fixture',
+      'embed-split-textarea-fixture',
+      'embed-split-attr-fixture',
+    ];
+
+    for (const slug of slugs) {
+      const url = buildFixtureUrl(slug, baseURL);
+      const res = await request.get(url);
+      expect(res.status(), `${slug} SSR status`).toBe(200);
+      const renderedHtml = stripNextData(await res.text());
+      expect(renderedHtml, `${slug} SSR must contain zero raw embed tags`).not.toMatch(
+        /<(?:iframe|object|embed)\b/i,
+      );
+
+      for (const javaScriptEnabled of [true, false]) {
+        const context = await browser.newContext({ javaScriptEnabled });
+        const embedRequests: string[] = [];
+        await context.route('**/*', async (route) => {
+          const reqUrl = route.request().url();
+          if (
+            /^https?:\/\/([^/]*\.)?(youtube\.com|youtu\.be|ytimg\.com|googlevideo\.com)\//i.test(
+              reqUrl,
+            )
+          ) {
+            embedRequests.push(reqUrl);
+            await route.abort();
+            return;
+          }
+          await route.continue();
+        });
+
+        const page = await context.newPage();
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        const postContent = page.getByTestId('post-content');
+        await expect(postContent).toBeVisible({ timeout: 15000 });
+        await expect(
+          postContent.locator('iframe, object, embed'),
+          `${slug} (js=${javaScriptEnabled}) DOM must have 0 raw embeds`,
+        ).toHaveCount(0);
+        expect(
+          embedRequests,
+          `${slug} (js=${javaScriptEnabled}) must make 0 YouTube requests`,
+        ).toEqual([]);
+        await context.close();
+      }
+    }
   });
 });

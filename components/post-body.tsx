@@ -428,7 +428,7 @@ export default function PostBody({
             <Fragment key={key}>
               <div
                 className={contentClass}
-                dangerouslySetInnerHTML={{ __html: beforeAndBlock }}
+                dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(beforeAndBlock) }}
                 suppressHydrationWarning
               />
               <InlinePromoCard promoId={config.promoId} />
@@ -441,7 +441,7 @@ export default function PostBody({
         <div
           key={key}
           className={contentClass}
-          dangerouslySetInnerHTML={{ __html: injectInline(html) }}
+          dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(injectInline(html)) }}
           suppressHydrationWarning
         />
       );

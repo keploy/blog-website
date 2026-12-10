@@ -1,25 +1,32 @@
 /**
  * Render-time sanitizer for third-party embeds inside WordPress post HTML.
  *
- * WordPress posts can include raw <iframe> tags (e.g. YouTube or CodePen).
- * Rendering a raw YouTube <iframe> on page load sets YouTube cookies before any
- * user interaction or consent, while CSP-blocked iframes like CodePen render as
- * broken frames.
+ * WordPress posts can include raw <iframe>, <object>, or <embed> tags (e.g.
+ * YouTube or CodePen). Rendering a raw YouTube embed on page load sets YouTube
+ * cookies before any user interaction or consent, while CSP-blocked embeds
+ * like CodePen render as broken frames.
  *
  * sanitizePostEmbeds() runs a bounded fixed-point sanitization loop using
- * parse5 (WHATWG HTML5 parser and serializer) over BOTH scriptingEnabled: true
- * and scriptingEnabled: false synchronously before SSR/hydration so initial
- * HTML contains ZERO <iframe> tags across JS-enabled and JS-disabled browsers,
- * <template> fragments, <noscript> blocks, and <svg>/<math> foreign-content
- * integration points, and is guaranteed idempotent:
- *   - YouTube iframes become a click-to-play preview card whose Play button
+ * parse5 (WHATWG HTML5 parser and serializer) in a <div> fragment context over
+ * BOTH scriptingEnabled: true and scriptingEnabled: false synchronously before
+ * SSR/hydration so initial HTML contains ZERO <iframe>, <object>, or <embed>
+ * tags across JS-enabled and JS-disabled browsers, <template> fragments,
+ * <noscript> blocks, and <svg>/<math> foreign-content integration points, and
+ * is guaranteed idempotent:
+ *   - YouTube embeds become a click-to-play preview card whose Play button
  *     mounts a youtube-nocookie.com iframe ONLY on user click, paired with a
  *     plain "Watch on YouTube" fallback link.
- *   - Other http(s) third-party iframes become a safe external link.
- *   - Unsafe (javascript:/data:/vbscript:) or malformed iframes are stripped.
+ *   - Other http(s) third-party embeds become a safe external link.
+ *   - Unsafe (javascript:/data:/vbscript:) or malformed embeds are stripped.
  */
 
-import { parseFragment, serialize, type DefaultTreeAdapterMap } from "parse5";
+import {
+  defaultTreeAdapter,
+  html as parse5Html,
+  parseFragment,
+  serialize,
+  type DefaultTreeAdapterMap,
+} from "parse5";
 
 type Node = DefaultTreeAdapterMap["node"];
 type ParentNode = DefaultTreeAdapterMap["parentNode"];
@@ -27,8 +34,25 @@ type Element = DefaultTreeAdapterMap["element"];
 type Template = DefaultTreeAdapterMap["template"];
 type TextNode = DefaultTreeAdapterMap["textNode"];
 
-const HTML_NS = "http://www.w3.org/1999/xhtml";
+const HTML_NS = parse5Html.NS.HTML;
 const MAX_SANITIZE_PASSES = 6;
+const EMBED_TAG_NAMES = new Set(["iframe", "object", "embed"]);
+const EMBED_TAG_HINT_RE = /<(?:iframe|object|embed)\b/i;
+
+function createDivContext(): Element {
+  return defaultTreeAdapter.createElement("div", HTML_NS, []);
+}
+
+function parseDivFragment(
+  markup: string,
+  scriptingEnabled: boolean,
+): DefaultTreeAdapterMap["documentFragment"] {
+  return parseFragment(createDivContext(), markup, { scriptingEnabled });
+}
+
+function isHtmlEmbedElement(node: Element): boolean {
+  return node.namespaceURI === HTML_NS && EMBED_TAG_NAMES.has(node.tagName);
+}
 
 const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -263,10 +287,41 @@ function buildAttrMap(el: Element): Map<string, string> {
   return map;
 }
 
-function rewriteIframeFromAttrs(attrs: Map<string, string>): string {
-  let src = attrs.get("src") ?? null;
+function findObjectParamUrl(el: Element): string | null {
+  if (!el.childNodes) return null;
+  for (let i = 0; i < el.childNodes.length; i++) {
+    const child = el.childNodes[i];
+    if (!isElementNode(child)) continue;
+    if (child.tagName === "param" && child.namespaceURI === HTML_NS) {
+      const paramAttrs = buildAttrMap(child);
+      const paramName = (paramAttrs.get("name") || "").trim().toLowerCase();
+      if (paramName === "movie" || paramName === "src" || paramName === "data") {
+        const val = paramAttrs.get("value");
+        if (val && val.trim()) {
+          return val;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function rewriteEmbedElement(el: Element): string {
+  const attrs = buildAttrMap(el);
+  let src: string | null =
+    el.tagName === "object" ? attrs.get("data") ?? null : attrs.get("src") ?? null;
+
   if (!src || !src.trim() || src.trim().toLowerCase() === "about:blank") {
-    src = attrs.get("data-src") ?? attrs.get("data-lazy-src") ?? null;
+    if (el.tagName === "object") {
+      src =
+        attrs.get("src") ??
+        attrs.get("data-src") ??
+        attrs.get("data-lazy-src") ??
+        findObjectParamUrl(el) ??
+        null;
+    } else {
+      src = attrs.get("data-src") ?? attrs.get("data-lazy-src") ?? null;
+    }
   }
 
   if (!src) {
@@ -278,7 +333,7 @@ function rewriteIframeFromAttrs(attrs: Map<string, string>): string {
   // double-decoded.
   const yt = extractYouTubeEmbedInfo(src, false);
   if (yt) {
-    const title = attrs.get("title") ?? undefined;
+    const title = attrs.get("title") ?? attrs.get("aria-label") ?? undefined;
     return renderYouTubePlaceholder(yt.videoId, {
       title,
       startSeconds: yt.startSeconds,
@@ -297,7 +352,7 @@ function neutralizeNoscriptCloseTag(serializedInner: string): string {
   return serializedInner.replace(/<\/(noscript)/gi, "&lt;/$1");
 }
 
-function fragmentHasHtmlIframe(
+function fragmentHasHtmlEmbed(
   parent: ParentNode,
   scriptingEnabled: boolean,
 ): boolean {
@@ -306,16 +361,16 @@ function fragmentHasHtmlIframe(
     const node = children[idx];
     if (!isElementNode(node)) continue;
 
-    if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) {
+    if (isHtmlEmbedElement(node)) {
       return true;
     }
 
     if (node.tagName === "template" && node.namespaceURI === HTML_NS) {
       const tpl = node as Template;
-      if (tpl.content && fragmentHasHtmlIframe(tpl.content, false)) {
+      if (tpl.content && fragmentHasHtmlEmbed(tpl.content, false)) {
         return true;
       }
-      if (node.childNodes && fragmentHasHtmlIframe(node, false)) {
+      if (node.childNodes && fragmentHasHtmlEmbed(node, false)) {
         return true;
       }
       continue;
@@ -328,15 +383,15 @@ function fragmentHasHtmlIframe(
         node.childNodes.every(isTextNode)
       ) {
         const rawText = node.childNodes.map((n) => n.value).join("");
-        if (/iframe/i.test(rawText)) {
-          const innerFrag = parseFragment(rawText, { scriptingEnabled: false });
-          if (fragmentHasHtmlIframe(innerFrag, false)) {
+        if (EMBED_TAG_HINT_RE.test(rawText)) {
+          const innerFrag = parseDivFragment(rawText, false);
+          if (fragmentHasHtmlEmbed(innerFrag, false)) {
             return true;
           }
         }
       } else if (
         node.childNodes.length > 0 &&
-        fragmentHasHtmlIframe(node, scriptingEnabled)
+        fragmentHasHtmlEmbed(node, scriptingEnabled)
       ) {
         return true;
       }
@@ -346,7 +401,7 @@ function fragmentHasHtmlIframe(
     if (
       node.childNodes &&
       node.childNodes.length > 0 &&
-      fragmentHasHtmlIframe(node, scriptingEnabled)
+      fragmentHasHtmlEmbed(node, scriptingEnabled)
     ) {
       return true;
     }
@@ -367,12 +422,13 @@ function sanitizeFragmentNodes(
       continue;
     }
 
-    // Rewrite every HTML-namespace <iframe> element (including inside <template>
-    // fragments and <svg>/<math> HTML integration points).
-    if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) {
-      const replacementHtml = rewriteIframeFromAttrs(buildAttrMap(node));
+    // Rewrite every HTML-namespace <iframe>, <object>, and <embed> element
+    // (including inside <template> fragments and <svg>/<math> HTML integration
+    // points).
+    if (isHtmlEmbedElement(node)) {
+      const replacementHtml = rewriteEmbedElement(node);
       const replacementNodes = replacementHtml
-        ? parseFragment(replacementHtml, { scriptingEnabled: true }).childNodes
+        ? parseDivFragment(replacementHtml, true).childNodes
         : [];
       for (let r = 0; r < replacementNodes.length; r++) {
         replacementNodes[r].parentNode = parent;
@@ -398,9 +454,10 @@ function sanitizeFragmentNodes(
     }
 
     // With scriptingEnabled=true, HTML5 parses <noscript> children as a raw
-    // text node. Re-parse that text with scriptingEnabled=false so no-JS
-    // browsers also receive sanitized placeholders, and neutralize any
-    // </noscript sequence so decoded attribute values cannot break out.
+    // text node. Re-parse that text with scriptingEnabled=false in a <div>
+    // context so no-JS browsers also receive sanitized placeholders, and
+    // neutralize any </noscript sequence so decoded attribute values cannot
+    // break out.
     if (node.tagName === "noscript" && node.namespaceURI === HTML_NS) {
       if (
         scriptingEnabled &&
@@ -408,8 +465,8 @@ function sanitizeFragmentNodes(
         node.childNodes.every(isTextNode)
       ) {
         const rawText = node.childNodes.map((n) => n.value).join("");
-        if (/iframe/i.test(rawText)) {
-          const innerFrag = parseFragment(rawText, { scriptingEnabled: false });
+        if (EMBED_TAG_HINT_RE.test(rawText)) {
+          const innerFrag = parseDivFragment(rawText, false);
           if (sanitizeFragmentNodes(innerFrag, false)) {
             const safeInner = neutralizeNoscriptCloseTag(serialize(innerFrag));
             node.childNodes = [
@@ -442,11 +499,12 @@ function sanitizeFragmentNodes(
 }
 
 /**
- * Rewrites every <iframe> in CMS HTML to a fixed point across both JS-enabled
- * and JS-disabled HTML5 parsing so zero raw iframes reach SSR or first paint.
+ * Rewrites every <iframe>, <object>, and <embed> in CMS HTML to a fixed point
+ * across both JS-enabled and JS-disabled HTML5 parsing in a <div> fragment
+ * context so zero raw embeds reach SSR or first paint.
  */
 export function sanitizePostEmbeds(html: string): string {
-  if (!html || !/iframe/i.test(html)) {
+  if (!html || !EMBED_TAG_HINT_RE.test(html)) {
     return html;
   }
 
@@ -455,13 +513,13 @@ export function sanitizePostEmbeds(html: string): string {
   for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass++) {
     let passChanged = false;
 
-    const fragOn = parseFragment(current, { scriptingEnabled: true });
+    const fragOn = parseDivFragment(current, true);
     if (sanitizeFragmentNodes(fragOn, true)) {
       current = serialize(fragOn);
       passChanged = true;
     }
 
-    const fragOff = parseFragment(current, { scriptingEnabled: false });
+    const fragOff = parseDivFragment(current, false);
     if (sanitizeFragmentNodes(fragOff, false)) {
       current = serialize(fragOff);
       passChanged = true;
@@ -472,13 +530,14 @@ export function sanitizePostEmbeds(html: string): string {
     }
   }
 
-  // Fail closed if an adversarial roundtrip still leaves any <iframe> after
-  // MAX_SANITIZE_PASSES iterations under either scripting mode.
-  const stillHasIframe =
-    fragmentHasHtmlIframe(parseFragment(current, { scriptingEnabled: true }), true) ||
-    fragmentHasHtmlIframe(parseFragment(current, { scriptingEnabled: false }), false);
-  if (stillHasIframe) {
-    return current.replace(/<(\/?iframe\b)/gi, "&lt;$1");
+  // Fail closed if an adversarial roundtrip still leaves any <iframe>,
+  // <object>, or <embed> after MAX_SANITIZE_PASSES iterations under either
+  // scripting mode.
+  const stillHasEmbed =
+    fragmentHasHtmlEmbed(parseDivFragment(current, true), true) ||
+    fragmentHasHtmlEmbed(parseDivFragment(current, false), false);
+  if (stillHasEmbed) {
+    return current.replace(/<(\/?(?:iframe|object|embed)\b)/gi, "&lt;$1");
   }
 
   return current;
@@ -486,7 +545,8 @@ export function sanitizePostEmbeds(html: string): string {
 
 /**
  * Client click-to-play upgrade: replaces the placeholder card with a
- * youtube-nocookie.com <iframe> ONLY after an explicit user click.
+ * youtube-nocookie.com <iframe> ONLY after an explicit user click and moves
+ * keyboard focus onto the newly mounted iframe.
  */
 export function mountYouTubeEmbed(triggerEl: HTMLElement): HTMLIFrameElement | null {
   const videoId = triggerEl.getAttribute("data-keploy-yt-embed") || "";
@@ -506,8 +566,12 @@ export function mountYouTubeEmbed(triggerEl: HTMLElement): HTMLIFrameElement | n
   iframe.allowFullscreen = true;
   iframe.referrerPolicy = "strict-origin-when-cross-origin";
   iframe.className = "keploy-yt-embed-frame";
+  iframe.tabIndex = -1;
 
   card.replaceChildren(iframe);
   card.classList.add("keploy-yt-embed-active");
+  if (typeof iframe.focus === "function") {
+    iframe.focus();
+  }
   return iframe;
 }

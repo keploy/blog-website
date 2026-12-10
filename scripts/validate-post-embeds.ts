@@ -1,10 +1,11 @@
 /**
  * validate-post-embeds.ts
  *
- * Static AST + smoke guard ensuring WordPress post HTML rendered through
- * components/post-body.tsx is always routed through sanitizePostEmbeds()
- * before dangerouslySetInnerHTML so raw YouTube or other third-party <iframe>
- * tags can never render ungated on page load, and verifying CI runs this guard.
+ * Static AST + CSP + smoke guard ensuring WordPress post HTML rendered through
+ * components/post-body.tsx sanitizes EVERY dangerouslySetInnerHTML sink via
+ * sanitizePostEmbeds() so raw YouTube or other third-party <iframe>, <object>,
+ * or <embed> tags can never render ungated on page load, verifying CSP blocks
+ * plugins and non-nocookie YouTube frames, and verifying CI runs this guard.
  *
  * USAGE:
  *   npm run validate:embeds
@@ -13,10 +14,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { parseFragment } from "parse5";
+import { defaultTreeAdapter, html as parse5Html, parseFragment } from "parse5";
 import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 
-const HTML_NS = "http://www.w3.org/1999/xhtml";
+const HTML_NS = parse5Html.NS.HTML;
+const EMBED_TAG_NAMES = new Set(["iframe", "object", "embed"]);
+
+function parseDivFragment(markup: string, scriptingEnabled: boolean) {
+  const divContext = defaultTreeAdapter.createElement("div", HTML_NS, []);
+  return parseFragment(divContext, markup, { scriptingEnabled });
+}
 
 function unwrapParens(expr: ts.Expression): ts.Expression {
   let current = expr;
@@ -69,24 +76,14 @@ function isAllowedDangerousHtmlExpr(
   expr: ts.Expression,
   sanitizeLocalName: string | null,
 ): boolean {
-  const inner = unwrapParens(expr);
-  if (ts.isIdentifier(inner) && inner.text === "beforeAndBlock") {
-    return true;
+  if (!sanitizeLocalName) {
+    return false;
   }
-  if (
-    ts.isCallExpression(inner) &&
-    ts.isIdentifier(inner.expression) &&
-    inner.expression.text === "injectInline" &&
-    inner.arguments.length === 1 &&
-    ts.isIdentifier(inner.arguments[0]) &&
-    inner.arguments[0].text === "html"
-  ) {
-    return true;
-  }
-  if (sanitizeLocalName && isCallToIdentifier(inner, sanitizeLocalName)) {
-    return true;
-  }
-  return false;
+  // Require direct sanitizePostEmbeds(...) wrapping right at EVERY
+  // dangerouslySetInnerHTML sink so post-sanitization regex splits
+  // (.split()/.slice()/.replace()) cannot re-open comments, <textarea>,
+  // or attributes into live embed markup.
+  return isCallToIdentifier(expr, sanitizeLocalName);
 }
 
 function getPropertyNameText(name: ts.PropertyName): string | null {
@@ -172,8 +169,9 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
   if (sanitizeLocalName) protectedNames.add(sanitizeLocalName);
   if (mountLocalName) protectedNames.add(mountLocalName);
 
-  // 3. Walk PostBody AST: locate replacedContent = useMemo(...), check shadowing,
-  //    dangerouslySetInnerHTML JSX attributes, mountYouTubeEmbed calls, and selectors.
+  // 3. Walk the entire file AST for shadowing, dangerouslySetInnerHTML sinks,
+  //    and static youtube.com/embed references, and walk PostBody specifically
+  //    for replacedContent = useMemo(...), mountYouTubeEmbed calls, and triggers.
   let replacedMemoBody: ts.Block | null = null;
   let foundMountCall = false;
   let foundYtTriggerSelector = false;
@@ -186,13 +184,17 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
     for (const id of ids) {
       if (protectedNames.has(id)) {
         errors.push(
-          `components/post-body.tsx locally shadows imported "${id}" inside PostBody`,
+          `components/post-body.tsx locally shadows imported "${id}"`,
         );
       }
     }
   };
 
-  const visit = (node: ts.Node) => {
+  const visitFile = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) {
+      return;
+    }
+
     if (ts.isVariableDeclaration(node)) {
       checkShadowing(node.name);
     } else if (ts.isParameter(node)) {
@@ -204,10 +206,59 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
       protectedNames.has(node.name.text)
     ) {
       errors.push(
-        `components/post-body.tsx locally shadows imported "${node.name.text}" inside PostBody`,
+        `components/post-body.tsx locally shadows imported "${node.name.text}"`,
       );
     }
 
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      if (/youtube\.com\/embed/i.test(node.text)) {
+        foundStaticYoutubeEmbed = true;
+      }
+    } else if (
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node) ||
+      ts.isRegularExpressionLiteral(node)
+    ) {
+      if (/youtube\.com\/embed/i.test(node.text)) {
+        foundStaticYoutubeEmbed = true;
+      }
+    }
+
+    if (ts.isJsxAttribute(node) && node.name.getText(sf) === "dangerouslySetInnerHTML") {
+      dangerousCount++;
+      const init = node.initializer;
+      if (!init || !ts.isJsxExpression(init) || !init.expression) {
+        errors.push(
+          "components/post-body.tsx has dangerouslySetInnerHTML without an inline {{ __html: ... }} object literal",
+        );
+      } else {
+        const expr = unwrapParens(init.expression);
+        if (!ts.isObjectLiteralExpression(expr) || expr.properties.length !== 1) {
+          errors.push(
+            "components/post-body.tsx has indirect or non-literal dangerouslySetInnerHTML expression",
+          );
+        } else {
+          const prop = expr.properties[0];
+          if (!ts.isPropertyAssignment(prop) || getPropertyNameText(prop.name) !== "__html") {
+            errors.push(
+              "components/post-body.tsx dangerouslySetInnerHTML object must assign a single __html property",
+            );
+          } else if (!isAllowedDangerousHtmlExpr(prop.initializer, sanitizeLocalName)) {
+            errors.push(
+              `dangerouslySetInnerHTML expression "${prop.initializer.getText(sf)}" must directly wrap its HTML string in ${sanitizeLocalName || "sanitizePostEmbeds"}(...)`,
+            );
+          }
+        }
+      }
+    }
+
+    ts.forEachChild(node, visitFile);
+  };
+
+  visitFile(sf);
+
+  const visitPostBody = (node: ts.Node) => {
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
@@ -244,52 +295,12 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
       if (node.text.includes("data-keploy-yt-embed")) {
         foundYtTriggerSelector = true;
       }
-      if (/youtube\.com\/embed/i.test(node.text)) {
-        foundStaticYoutubeEmbed = true;
-      }
-    } else if (
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node) ||
-      ts.isRegularExpressionLiteral(node)
-    ) {
-      if (/youtube\.com\/embed/i.test(node.text)) {
-        foundStaticYoutubeEmbed = true;
-      }
     }
 
-    if (ts.isJsxAttribute(node) && node.name.getText(sf) === "dangerouslySetInnerHTML") {
-      dangerousCount++;
-      const init = node.initializer;
-      if (!init || !ts.isJsxExpression(init) || !init.expression) {
-        errors.push(
-          "components/post-body.tsx has dangerouslySetInnerHTML without an inline {{ __html: ... }} object literal",
-        );
-      } else {
-        const expr = unwrapParens(init.expression);
-        if (!ts.isObjectLiteralExpression(expr) || expr.properties.length !== 1) {
-          errors.push(
-            "components/post-body.tsx has indirect or non-literal dangerouslySetInnerHTML expression",
-          );
-        } else {
-          const prop = expr.properties[0];
-          if (!ts.isPropertyAssignment(prop) || getPropertyNameText(prop.name) !== "__html") {
-            errors.push(
-              "components/post-body.tsx dangerouslySetInnerHTML object must assign a single __html property",
-            );
-          } else if (!isAllowedDangerousHtmlExpr(prop.initializer, sanitizeLocalName)) {
-            errors.push(
-              `unexpected dangerouslySetInnerHTML expression "${prop.initializer.getText(sf)}" — route raw HTML through replacedContent + sanitizePostEmbeds`,
-            );
-          }
-        }
-      }
-    }
-
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, visitPostBody);
   };
 
-  visit(postBodyFunc);
+  visitPostBody(postBodyFunc);
 
   // 4. Verify every control-flow path inside replacedContent's useMemo body
   //    routes non-empty returns through sanitizePostEmbeds(...) and cannot
@@ -369,15 +380,12 @@ export function validatePostBodyEmbedWiring(source: string): string[] {
       } else if (
         ts.isExpressionStatement(stmt) &&
         ts.isBinaryExpression(stmt.expression) &&
-        isAssignmentOperatorKind(stmt.expression.operatorToken.kind) &&
+        stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
         ts.isIdentifier(stmt.expression.left)
       ) {
         walkNestedFlow(stmt.expression.right);
         const target = stmt.expression.left.text;
-        if (
-          stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          isCallToIdentifier(stmt.expression.right, sanitizeLocalName)
-        ) {
+        if (isCallToIdentifier(stmt.expression.right, sanitizeLocalName)) {
           sanitizedVars.add(target);
         } else {
           sanitizedVars.delete(target);
@@ -429,12 +437,100 @@ export function validatePlaywrightWorkflowWiring(workflowYaml: string): string[]
   return errors;
 }
 
-function fragmentContainsHtmlIframe(html: string, scriptingEnabled: boolean): boolean {
-  const frag = parseFragment(html, { scriptingEnabled });
+function parseCspDirectives(cspValue: string): Map<string, string[]> {
+  const directives = new Map<string, string[]>();
+  for (const rawPart of cspValue.split(";")) {
+    const tokens = rawPart.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) continue;
+    const [name, ...values] = tokens;
+    directives.set(name.toLowerCase(), values);
+  }
+  return directives;
+}
+
+function validateCspPolicyString(label: string, cspValue: string): string[] {
+  const errors: string[] = [];
+  const directives = parseCspDirectives(cspValue);
+
+  const objectSrc = directives.get("object-src");
+  if (!objectSrc || objectSrc.length !== 1 || objectSrc[0].toLowerCase() !== "'none'") {
+    errors.push(`${label} Content-Security-Policy must set object-src 'none'`);
+  }
+
+  const frameSrc = directives.get("frame-src");
+  if (!frameSrc) {
+    errors.push(`${label} Content-Security-Policy must define frame-src`);
+  } else {
+    const normalized = frameSrc.map((t) => t.toLowerCase());
+    if (!normalized.includes("https://www.youtube-nocookie.com")) {
+      errors.push(
+        `${label} Content-Security-Policy frame-src must allow https://www.youtube-nocookie.com`,
+      );
+    }
+    const disallowedYoutube = normalized.filter((token) =>
+      /^https?:\/\/(?:[^/]*\.)?(?:youtube\.com|youtu\.be)(?:\/|$)/i.test(token),
+    );
+    if (disallowedYoutube.length > 0) {
+      errors.push(
+        `${label} Content-Security-Policy frame-src must not allow non-nocookie YouTube origins: ${disallowedYoutube.join(", ")}`,
+      );
+    }
+  }
+
+  return errors;
+}
+
+export function validateCspHeaders(
+  nextConfigSource: string,
+  vercelJsonSource: string,
+): string[] {
+  const errors: string[] = [];
+
+  const nextCspMatch = nextConfigSource.match(
+    /const\s+contentSecurityPolicy\s*=\s*`([\s\S]*?)`/,
+  );
+  if (!nextCspMatch) {
+    errors.push("next.config.js must define contentSecurityPolicy template literal");
+  } else {
+    errors.push(...validateCspPolicyString("next.config.js", nextCspMatch[1]));
+  }
+
+  let parsedVercel: any;
+  try {
+    parsedVercel = JSON.parse(vercelJsonSource);
+  } catch (err) {
+    errors.push(`vercel.json is not valid JSON: ${String(err)}`);
+    return errors;
+  }
+
+  let foundVercelCsp = false;
+  const headerRules = Array.isArray(parsedVercel?.headers) ? parsedVercel.headers : [];
+  for (const rule of headerRules) {
+    const headers = Array.isArray(rule?.headers) ? rule.headers : [];
+    for (const h of headers) {
+      if (
+        typeof h?.key === "string" &&
+        h.key.toLowerCase() === "content-security-policy" &&
+        typeof h?.value === "string"
+      ) {
+        foundVercelCsp = true;
+        errors.push(...validateCspPolicyString("vercel.json", h.value));
+      }
+    }
+  }
+  if (!foundVercelCsp) {
+    errors.push("vercel.json must define a Content-Security-Policy header");
+  }
+
+  return errors;
+}
+
+function fragmentContainsHtmlEmbed(html: string, scriptingEnabled: boolean): boolean {
+  const frag = parseDivFragment(html, scriptingEnabled);
   let found = false;
   const walk = (node: any) => {
     if (found || !node) return;
-    if (node.tagName === "iframe" && node.namespaceURI === HTML_NS) {
+    if (EMBED_TAG_NAMES.has(node.tagName) && node.namespaceURI === HTML_NS) {
       found = true;
       return;
     }
@@ -451,10 +547,33 @@ function fragmentContainsHtmlIframe(html: string, scriptingEnabled: boolean): bo
 
 export function runEmbedSmokeChecks(): string[] {
   const errors: string[] = [];
+  const deepMxssChain =
+    '<iframe src="https://example.org/layer"></iframe><form><math><mtext></form><form><mglyph><style></math>'.repeat(
+      14,
+    ) + '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+
   const samples = [
     '<p>Intro</p><iframe width="560" height="315" src="https://www.youtube.com/embed/PUgwmeYPKR4" frameborder="0" allowfullscreen></iframe>',
     '<iframe src="https://codepen.io/keploy/embed/demo"></iframe>',
     '<iframe src="javascript:alert(1)"></iframe>',
+    '<object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html" width="560" height="315"></object>',
+    '<embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html" width="560" height="315">',
+    '<object data="https://codepen.io/keploy/embed/demo" type="text/html"></object>',
+    '<embed src="https://codepen.io/keploy/embed/demo" type="text/html">',
+    '<object data="javascript:alert(1)"></object>',
+    '<embed src="javascript:alert(1)">',
+    '<col><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Post body.</p>',
+    'Intro text <col><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Post body.</p>',
+    '<!-- wp:html --><col><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p>Post body.</p>',
+    '<COL SPAN=2><IFRAME TITLE=x SRC=https://www.youtube.com/embed/PUgwmeYPKR4></IFRAME>',
+    '<td><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<tr><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<caption><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<colgroup><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<frame><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<col><object data="https://www.youtube.com/embed/PUgwmeYPKR4"></object>',
+    '<col><embed src="https://www.youtube.com/embed/PUgwmeYPKR4">',
+    '<noscript><col><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></noscript>',
     '<!--><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<!---><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<!-- wp:html --!><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- /wp:html -->',
@@ -479,24 +598,25 @@ export function runEmbedSmokeChecks(): string[] {
     '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p title="&lt;/noscript&gt;&lt;iframe src=\'https://www.youtube.com/embed/PUgwmeYPKR4\'&gt;&lt;/iframe&gt;"></p></noscript>',
     '<noscript><a title="</noscript><!--"></a><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<iframe src="https://example.org/a"></iframe><form><math><mtext></form><form><mglyph><style></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    deepMxssChain,
   ];
 
   for (const sample of samples) {
     const out = sanitizePostEmbeds(sample);
     if (
-      fragmentContainsHtmlIframe(out, true) ||
-      fragmentContainsHtmlIframe(out, false)
+      fragmentContainsHtmlEmbed(out, true) ||
+      fragmentContainsHtmlEmbed(out, false)
     ) {
-      errors.push(`sanitizePostEmbeds left a raw <iframe> for sample: ${sample}`);
+      errors.push(`sanitizePostEmbeds left a raw embed element for sample: ${sample.slice(0, 120)}`);
     }
     if (sanitizePostEmbeds(out) !== out) {
-      errors.push(`sanitizePostEmbeds is not idempotent for sample: ${sample}`);
+      errors.push(`sanitizePostEmbeds is not idempotent for sample: ${sample.slice(0, 120)}`);
     }
     if (/javascript:/i.test(out)) {
-      errors.push(`sanitizePostEmbeds left a javascript: URI for sample: ${sample}`);
+      errors.push(`sanitizePostEmbeds left a javascript: URI for sample: ${sample.slice(0, 120)}`);
     }
     if (/href="https:\/\/evil\.example/i.test(out)) {
-      errors.push(`sanitizePostEmbeds allowed src hijacking for sample: ${sample}`);
+      errors.push(`sanitizePostEmbeds allowed src hijacking for sample: ${sample.slice(0, 120)}`);
     }
   }
 
@@ -507,12 +627,17 @@ function main() {
   const repoRoot = path.resolve(__dirname, "..");
   const postBodyPath = path.join(repoRoot, "components/post-body.tsx");
   const workflowPath = path.join(repoRoot, ".github/workflows/playwright.yml");
+  const nextConfigPath = path.join(repoRoot, "next.config.js");
+  const vercelJsonPath = path.join(repoRoot, "vercel.json");
   const postBodySource = fs.readFileSync(postBodyPath, "utf8");
   const workflowSource = fs.readFileSync(workflowPath, "utf8");
+  const nextConfigSource = fs.readFileSync(nextConfigPath, "utf8");
+  const vercelJsonSource = fs.readFileSync(vercelJsonPath, "utf8");
 
   const errors = [
     ...validatePostBodyEmbedWiring(postBodySource),
     ...validatePlaywrightWorkflowWiring(workflowSource),
+    ...validateCspHeaders(nextConfigSource, vercelJsonSource),
     ...runEmbedSmokeChecks(),
   ];
 
@@ -524,7 +649,7 @@ function main() {
   }
 
   console.log(
-    "ok  components/post-body.tsx routes raw HTML through sanitizePostEmbeds before dangerouslySetInnerHTML and CI runs validate:embeds.",
+    "ok  components/post-body.tsx sanitizes every dangerouslySetInnerHTML sink via sanitizePostEmbeds, CSP blocks plugins/youtube.com frames, and CI runs validate:embeds.",
   );
 }
 

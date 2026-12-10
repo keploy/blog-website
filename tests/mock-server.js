@@ -23,24 +23,67 @@ const technologyPosts = loadFixture('technology-posts.json');
 const communityPosts = loadFixture('community-posts.json');
 const singlePost = loadFixture('single-post.json');
 const singleCommunityPost = loadFixture('single-community-post.json');
-const embedConsentFixturePost = {
+const makeEmbedFixturePost = (slug, title, content) => ({
     data: {
         ...singleCommunityPost.data,
         post: {
             ...singleCommunityPost.data.post,
-            title: 'Mastering Embedded Media Without Ungated Cookies',
-            slug: 'embed-consent-e2e-fixture',
-            content:
-                '<h2>Video Walkthrough</h2>' +
-                '<p>Watch the keyboard workflow demo below.</p>' +
-                '<p><iframe width="560" height="315" src="https://www.youtube.com/embed/PUgwmeYPKR4?si=test123&amp;start=15" title="Redo Shortcut Walkthrough" frameborder="0" allowfullscreen></iframe></p>' +
-                '<h2>Interactive Pen</h2>' +
-                '<p><iframe height="300" src="https://codepen.io/keploy/embed/demo-pen" title="CodePen Demo"></iframe></p>' +
-                '<iframe src="javascript:alert(1)"></iframe>' +
-                '<h2>Code Sample</h2>' +
-                '<pre><code class="language-javascript">console.log("embeds sanitized");</code></pre>',
+            title,
+            slug,
+            content,
         },
     },
+});
+
+const embedFixturePosts = {
+    'embed-consent-e2e-fixture': makeEmbedFixturePost(
+        'embed-consent-e2e-fixture',
+        'Mastering Embedded Media Without Ungated Cookies',
+        '<h2>Video Walkthrough</h2>' +
+            '<p>Watch the keyboard workflow demo below.</p>' +
+            '<p><iframe width="560" height="315" src="https://www.youtube.com/embed/PUgwmeYPKR4?si=test123&amp;start=15" title="Redo Shortcut Walkthrough" frameborder="0" allowfullscreen></iframe></p>' +
+            '<h2>Interactive Pen</h2>' +
+            '<p><iframe height="300" src="https://codepen.io/keploy/embed/demo-pen" title="CodePen Demo"></iframe></p>' +
+            '<iframe src="javascript:alert(1)"></iframe>' +
+            '<h2>Code Sample</h2>' +
+            '<pre><code class="language-javascript">console.log("embeds sanitized");</code></pre>',
+    ),
+    'embed-col-leading-fixture': makeEmbedFixturePost(
+        'embed-col-leading-fixture',
+        'Leading Column Tag Embed Sanitization Fixture',
+        '<col><iframe width="560" height="315" src="https://www.youtube.com/embed/PUgwmeYPKR4" title="Leading Column Embed" allowfullscreen></iframe>' +
+            '<h2>After Leading Column</h2><p>Body text remains intact.</p>',
+    ),
+    'embed-split-comment-fixture': makeEmbedFixturePost(
+        'embed-split-comment-fixture',
+        'Comment Split Embed Sanitization Fixture',
+        '<h2>Comment Split</h2><p>Before comment.</p>' +
+            '<!-- old <pre>x</pre> <iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe> -->' +
+            '<p>After comment.</p>',
+    ),
+    'embed-split-textarea-fixture': makeEmbedFixturePost(
+        'embed-split-textarea-fixture',
+        'Textarea Split Embed Sanitization Fixture',
+        '<h2>Textarea Split</h2>' +
+            '<textarea><pre>x</pre><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></textarea>' +
+            '<p>After textarea.</p>',
+    ),
+    'embed-split-attr-fixture': makeEmbedFixturePost(
+        'embed-split-attr-fixture',
+        'Attribute Split Embed Sanitization Fixture',
+        '<h2>Attribute Split</h2>' +
+            '<p><a title="<pre>x</pre><iframe src=\'https://www.youtube.com/embed/PUgwmeYPKR4\'></iframe>">Link</a></p>' +
+            '<p>After attribute.</p>',
+    ),
+    'embed-object-embed-fixture': makeEmbedFixturePost(
+        'embed-object-embed-fixture',
+        'Object and Embed Tag Sanitization Fixture',
+        '<h2>Plugin Embeds</h2>' +
+            '<p><object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html" width="560" height="315" title="Object Walkthrough"></object></p>' +
+            '<p><embed src="https://codepen.io/keploy/embed/demo-pen" type="text/html" width="560" height="315"></p>' +
+            '<object data="javascript:alert(1)"></object>' +
+            '<embed src="javascript:alert(1)">',
+    ),
 };
 
 const communitySlugs = new Set(
@@ -256,8 +299,8 @@ function handleGraphQL(body) {
 
     if (query.includes('PostBySlug')) {
         const slug = variables.id || variables.slug || '';
-        if (slug === 'embed-consent-e2e-fixture') {
-            return embedConsentFixturePost;
+        if (embedFixturePosts[slug]) {
+            return embedFixturePosts[slug];
         }
         if (communitySlugs.has(slug)) {
             return singleCommunityPost;
