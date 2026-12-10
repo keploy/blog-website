@@ -346,4 +346,61 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
     expect(embedRequests).toEqual([]);
     await context.close();
   });
+
+  test('blocks stray-< plus orphan end-tag iframe/object/embed recombinations after Critters optimizeCss in direct load and JS-off', async ({
+    browser,
+    request,
+    baseURL,
+  }) => {
+    const slugs = [
+      'embed-stray-lt-paragraph-fixture',
+      'embed-stray-lt-rawtext-fixture',
+      'embed-stray-lt-plugins-fixture',
+    ];
+
+    for (const slug of slugs) {
+      const url = buildFixtureUrl(slug, baseURL);
+      const res = await request.get(url);
+      expect(res.status(), `${slug} SSR status`).toBe(200);
+      const rawHtml = await res.text();
+      const renderedHtml = stripNextData(rawHtml);
+
+      // Confirm Critters optimizeCss ran on the built server and emitted zero raw embed tags
+      expect(rawHtml, `${slug} built HTML must include inlined critical style`).toMatch(/<style[\s>]/i);
+      expect(renderedHtml, `${slug} SSR HTML must contain zero raw embed tags`).not.toMatch(
+        /<\/?(?:iframe|object|embed)\b/i,
+      );
+
+      for (const javaScriptEnabled of [true, false]) {
+        const context = await browser.newContext({ javaScriptEnabled });
+        const embedRequests: string[] = [];
+        await context.route('**/*', async (route) => {
+          const reqUrl = route.request().url();
+          if (
+            /^https?:\/\/([^/]*\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be|ytimg\.com|googlevideo\.com)\//i.test(
+              reqUrl,
+            )
+          ) {
+            embedRequests.push(reqUrl);
+            await route.abort();
+            return;
+          }
+          await route.continue();
+        });
+
+        const page = await context.newPage();
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('post-content')).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator('iframe, object, embed'),
+          `${slug} (js=${javaScriptEnabled}) document must have 0 raw embeds`,
+        ).toHaveCount(0);
+        expect(
+          embedRequests,
+          `${slug} (js=${javaScriptEnabled}) must make 0 YouTube/nocookie requests`,
+        ).toEqual([]);
+        await context.close();
+      }
+    }
+  });
 });

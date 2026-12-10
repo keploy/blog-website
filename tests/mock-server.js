@@ -125,6 +125,34 @@ const embedFixturePosts = {
             '<noscript><pre></noscript><!--</pre><!-- </noscript><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> -->' +
             '<p>After.</p>',
     ),
+    'embed-stray-lt-paragraph-fixture': makeEmbedFixturePost(
+        'embed-stray-lt-paragraph-fixture',
+        'Stray Less-Than Orphan End-Tag Paragraph Fixture',
+        '<h2>Stray Less-Than Paragraph</h2>' +
+            '<p>Before.</p>' +
+            '<p>a<</x>iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4" title="Demo"><</x>/iframe>b</p>' +
+            '<p>c<</x>iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"><</x>/iframe>d</p>' +
+            '<p>After.</p>',
+    ),
+    'embed-stray-lt-rawtext-fixture': makeEmbedFixturePost(
+        'embed-stray-lt-rawtext-fixture',
+        'Stray Less-Than Orphan End-Tag Rawtext Fixture',
+        '<h2>Stray Less-Than Rawtext</h2>' +
+            '<p>Before.</p>' +
+            '<xmp><</x>/xmp><</x>iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"><</x>/iframe></xmp>' +
+            '<noscript><</x>/noscript><</x>iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"><</x>/iframe></noscript>' +
+            '<textarea><</x>/textarea><</x>iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"><</x>/iframe></textarea>' +
+            '<p>After.</p>',
+    ),
+    'embed-stray-lt-plugins-fixture': makeEmbedFixturePost(
+        'embed-stray-lt-plugins-fixture',
+        'Stray Less-Than Orphan End-Tag Plugins Fixture',
+        '<h2>Stray Less-Than Plugins</h2>' +
+            '<p>Before.</p>' +
+            '<p>a<</x>object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"><</x>/object>b</p>' +
+            '<p>c<</x>embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html">d</p>' +
+            '<p>After.</p>',
+    ),
 };
 
 const embedSinkAuthorPostsResponse = {

@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { defaultTreeAdapter, html as parse5Html, parseFragment } from "parse5";
 import {
@@ -17,13 +18,25 @@ import {
   sanitizePostEmbeds,
 } from "../../lib/sanitize-post-embeds";
 import {
+  EMBED_SANITIZER_FIXTURES,
+  buildOrphanEndTagFuzzPayloads,
+  runCrittersEmbedSmokeChecks,
   runEmbedSmokeChecks,
   validateCspHeaders,
+  validatePackageBuildWiring,
   validatePlaywrightWorkflowWiring,
   validatePostBodyEmbedWiring,
   validateRepoHtmlSinks,
   validateSourceFileHtmlSinks,
 } from "../../scripts/validate-post-embeds";
+import {
+  validateBuiltEmbeds,
+  validateBuiltHtmlContent,
+} from "../../scripts/validate-built-embeds.mjs";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CrittersModule: any = require("critters");
+const Critters = CrittersModule.default || CrittersModule;
 
 const HTML_NS = parse5Html.NS.HTML;
 const EMBED_TAGS = new Set(["iframe", "object", "embed"]);
@@ -1342,9 +1355,9 @@ test("enforces parser-independent output invariant across <select>, rawtext elem
     assert.equal(sanitizePostEmbeds(out), out, `${tc.name}: output must be idempotent`);
   }
 
-  // Entity-encoded embed tags inside unencoded rawtext elements (<xmp>,
-  // <noembed>, <noframes>, <noscript>) are double-escaped so intermediate
-  // serializers cannot decode them back into live embed tags.
+  // Entity-encoded embed tags inside rawtext elements (<xmp>, <noembed>,
+  // <noframes>, <noscript>) stay inert without raw embed bytes and without
+  // corrupting legitimate generic type text like List&lt;Object&gt;.
   const entityRawtextCases = [
     `<xmp>&lt;/xmp&gt;&lt;iframe src="${NC}"&gt;&lt;/iframe&gt;</xmp>`,
     `<noembed>&#60;/noembed&#62;&#60;iframe src="${NC}"&#62;&#60;/iframe&#62;</noembed>`,
@@ -1354,14 +1367,180 @@ test("enforces parser-independent output invariant across <select>, rawtext elem
   for (const html of entityRawtextCases) {
     const out = sanitizePostEmbeds(html);
     assert.equal(/<\/?(?:iframe|object|embed)\b/i.test(out), false);
-    assert.equal(
-      /(?:&lt;|&#0*60;?|&#x0*3c;?)(\/?(?:iframe|object|embed)\b)/i.test(out),
-      false,
-      `entity-encoded embed tag inside rawtext element must be double-escaped: ${html}`,
-    );
-    assert.match(out, /&amp;lt;(?:iframe|object|embed)\b/i);
-    assert.equal(sanitizePostEmbeds(out), out, "double-escaped output must be idempotent");
+    assert.equal(countHtmlEmbeds(out, true), 0);
+    assert.equal(countHtmlEmbeds(out, false), 0);
+    assert.equal(sanitizePostEmbeds(out), out, "entity-rawtext output must be idempotent");
   }
+
+  // Fidelity: <noscript> alongside generic type code must not double-escape
+  // List&lt;Object&gt; or Promise&lt;object&gt; into &amp;lt;.
+  const genericsWithNoscript =
+    '<noscript><img src="a.png"></noscript><code>List&lt;Object&gt;</code> and <code>Promise&lt;object&gt;</code>';
+  const outGenerics = sanitizePostEmbeds(genericsWithNoscript);
+  assert.equal(outGenerics, genericsWithNoscript);
+  assert.equal(/&amp;lt;/i.test(outGenerics), false, "must not double-escape generic type entities");
+});
+
+test("enforces case-insensitive output invariant on uppercase and mixed-case raw embed tags", () => {
+  const YT = "https://www.youtube.com/embed/PUgwmeYPKR4";
+  const cases = [
+    {
+      name: "uppercase IFRAME inside <select>",
+      html: `<select><IFRAME src="${YT}"></IFRAME></select>`,
+    },
+    {
+      name: "uppercase IFRAME inside quoted attribute",
+      html: `<div data-snippet="<IFRAME src='${YT}'></IFRAME>">Safe</div>`,
+    },
+    {
+      name: "uppercase IFRAME/OBJECT/EMBED inside HTML comment",
+      html: `<!-- <IFRAME src="${YT}"></IFRAME><OBJECT data="${YT}"></OBJECT><EMBED src="${YT}"> -->`,
+    },
+    {
+      name: "mixed-case IfRaMe inside <style>",
+      html: `<style>/* <IfRaMe src="${YT}"></iFrAmE> */</style>`,
+    },
+  ];
+
+  for (const tc of cases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(
+      /<\/?(?:iframe|object|embed)\b/i.test(out),
+      false,
+      `${tc.name}: case-insensitive output invariant must escape raw embed tags`,
+    );
+    assert.equal(countHtmlEmbeds(out, true), 0, `${tc.name}: JS-on DOM must have 0 embeds`);
+    assert.equal(countHtmlEmbeds(out, false), 0, `${tc.name}: JS-off DOM must have 0 embeds`);
+    assert.equal(sanitizePostEmbeds(out), out, `${tc.name}: must be idempotent`);
+  }
+});
+
+test("maintains zero raw embed tags and fixed-point stability through real Critters optimizeCss across all fixtures and orphan end-tag fuzz", async () => {
+  const smokeErrors = await runCrittersEmbedSmokeChecks();
+  assert.deepEqual(smokeErrors, []);
+
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "keploy-unit-critters-"));
+  try {
+    fs.mkdirSync(path.join(distDir, "static", "css"), { recursive: true });
+    fs.writeFileSync(
+      path.join(distDir, "static", "css", "unit.css"),
+      "h2{font-weight:700}p{margin:0}.c{color:#222}.unused{color:red}",
+    );
+
+    const critters = new Critters({
+      ssrMode: true,
+      reduceInlineStyles: false,
+      path: distDir,
+      publicPath: "/blog/_next/",
+      preload: "media",
+      fonts: false,
+      logLevel: "silent",
+    });
+
+    const fixtureEntries = Object.entries(EMBED_SANITIZER_FIXTURES);
+    assert.ok(
+      fixtureEntries.length >= 53,
+      `expected at least 53 sanitizer fixtures, got ${fixtureEntries.length}`,
+    );
+
+    let inlinedCount = 0;
+    for (const [id, input] of fixtureEntries) {
+      const out = sanitizePostEmbeds(input);
+      assert.equal(
+        /<\/?(?:iframe|object|embed)\b/i.test(out),
+        false,
+        `${id}: sanitizer output must contain zero raw embed tags`,
+      );
+      assert.equal(sanitizePostEmbeds(out), out, `${id}: sanitizer must be idempotent`);
+
+      const wrap = id.startsWith("sink-title")
+        ? ['<h3><a href="/blog/example">', "</a></h3>"]
+        : ['<div class="c">', "</div>"];
+      const doc =
+        '<!DOCTYPE html><html><head><link rel="stylesheet" href="/blog/_next/static/css/unit.css"></head>' +
+        `<body><div id="post-body-check">${wrap[0]}${out}${wrap[1]}</div><p>tail</p></body></html>`;
+      const processed: string = await critters.process(doc);
+      if (/<style>[^<]*font-weight/.test(processed)) {
+        inlinedCount++;
+      }
+      assert.equal(
+        /<\/?(?:iframe|object|embed)\b/i.test(processed),
+        false,
+        `${id}: served HTML after Critters must contain zero raw embed tags`,
+      );
+
+      // Fixed-point stability when Critters processes without adding stylesheet CSS
+      const fragmentDoc = `${wrap[0]}${out}${wrap[1]}`;
+      const critOnce: string = await critters.process(fragmentDoc);
+      const critTwice: string = await critters.process(critOnce);
+      assert.equal(
+        /<\/?(?:iframe|object|embed)\b/i.test(critOnce),
+        false,
+        `${id}: Critters fragment output must contain zero raw embed tags`,
+      );
+      assert.equal(critTwice, critOnce, `${id}: Critters(out) must equal out (fixed point)`);
+      assert.equal(countHtmlEmbeds(critOnce, true), 0, `${id}: JS-on DOM after Critters must have 0 embeds`);
+      assert.equal(countHtmlEmbeds(critOnce, false), 0, `${id}: JS-off DOM after Critters must have 0 embeds`);
+
+      const resanitized = sanitizePostEmbeds(critOnce);
+      assert.equal(
+        /<\/?(?:iframe|object|embed)\b/i.test(resanitized),
+        false,
+        `${id}: re-sanitized Critters output must contain zero raw embed tags`,
+      );
+      if (!/<(?:svg|plaintext)\b/i.test(critOnce)) {
+        assert.equal(
+          resanitized,
+          critOnce,
+          `${id}: sanitizePostEmbeds(crittersOut) must equal crittersOut`,
+        );
+      }
+    }
+
+    assert.ok(inlinedCount >= 45, `expected Critters to inline CSS in most fixtures, got ${inlinedCount}`);
+
+    // Explicitly verify fidelity fixture preserves List&lt;Object&gt; after Critters
+    const fidelityOut = sanitizePostEmbeds(
+      EMBED_SANITIZER_FIXTURES["fidelity-generics-with-noscript"],
+    );
+    assert.ok(fidelityOut.includes("<code>List&lt;Object&gt;</code>"));
+    assert.ok(fidelityOut.includes("<code>Promise&lt;object&gt;</code>"));
+    assert.ok(fidelityOut.includes('<noscript><img src="/blog/x.png" alt=""></noscript>'));
+    assert.equal(/&amp;lt;/i.test(fidelityOut), false);
+
+    // Deterministic orphan end-tag fuzz matrix through Critters
+    const fuzzPayloads = buildOrphanEndTagFuzzPayloads();
+    assert.ok(fuzzPayloads.length >= 200, `expected >= 200 fuzz payloads, got ${fuzzPayloads.length}`);
+    for (const tc of fuzzPayloads) {
+      const out = sanitizePostEmbeds(tc.html);
+      assert.equal(
+        /<\/?(?:iframe|object|embed)\b/i.test(out),
+        false,
+        `${tc.id}: sanitizer output must contain zero raw embed tags`,
+      );
+      const critOut: string = await critters.process(`<div class="c">${out}</div>`);
+      assert.equal(
+        /<\/?(?:iframe|object|embed)\b/i.test(critOut),
+        false,
+        `${tc.id}: Critters output must contain zero raw embed tags`,
+      );
+    }
+  } finally {
+    fs.rmSync(distDir, { recursive: true, force: true });
+  }
+});
+
+test("preserves legitimate WordPress anchors, code blocks, comparisons, and inline triggers under unconditional parse5 normalization", () => {
+  const samplePost =
+    '<h2>Software Testing Basics</h2>' +
+    '<p>There is no doubt that having a strong foundation matters when <code>a &lt; b</code> and <code>List&lt;Object&gt;</code> are compared.</p>' +
+    '<p>Edge cases specific to your domain — business logic exceptions and <a href="https://keploy.io/docs">Keploy docs</a>.</p>' +
+    '<pre><code class="language-ts">const ok = x &lt; y &amp;&amp; y &gt; 0;</code></pre>' +
+    '<noscript><img src="/blog/lazy.png" alt="Lazy image"></noscript>';
+
+  const out = sanitizePostEmbeds(samplePost);
+  assert.equal(out, samplePost);
+  assert.equal(sanitizePostEmbeds(out), out, "normalized legitimate HTML must be idempotent");
 });
 
 test("uses aria-label as fallback title for YouTube embeds when title attribute is absent", () => {
@@ -1406,7 +1585,7 @@ test("repo-wide HTML sink guard validates every component and rejects unsanitize
     "repo guard must reject unsanitized dangerouslySetInnerHTML in any component",
   );
 
-  // Negative check: unsanitized innerHTML assignment on a div
+  // Negative check: unsanitized innerHTML assignment on a div (plain = and compound +=, ||=, ??=)
   const unsanitizedInnerHtml = `
     export function parseBio(html: string) {
       const div = document.createElement("div");
@@ -1418,6 +1597,18 @@ test("repo-wide HTML sink guard validates every component and rejects unsanitize
     validateSourceFileHtmlSinks("utils/sample.ts", unsanitizedInnerHtml).length > 0,
     "repo guard must reject unsanitized innerHTML assignment",
   );
+
+  for (const op of ["+=", "||=", "??="]) {
+    const compoundInnerHtml = `
+      export function appendBio(el: HTMLElement, html: string) {
+        el.innerHTML ${op} html;
+      }
+    `;
+    assert.ok(
+      validateSourceFileHtmlSinks("utils/sample-compound.ts", compoundInnerHtml).length > 0,
+      `repo guard must reject unsanitized compound innerHTML assignment (${op})`,
+    );
+  }
 
   // Negative check: <Script> containing dynamic expression or raw embed tag
   const unsafeScript = `
@@ -1466,5 +1657,82 @@ test("repo-wide HTML sink guard validates every component and rejects unsanitize
       [],
       `${rel} must pass repo HTML sink validation`,
     );
+  }
+});
+
+test("built-HTML embed scanner passes on clean Next.js pages and fails on injected raw embed tags", () => {
+  const pkgPath = path.resolve(__dirname, "../../package.json");
+  const pkgSource = fs.readFileSync(pkgPath, "utf8");
+  assert.deepEqual(validatePackageBuildWiring(pkgSource), []);
+
+  const pkgWithoutBuiltCheck = pkgSource.replace(
+    '"build": "next build && npm run validate:built-embeds"',
+    '"build": "next build"',
+  );
+  assert.notEqual(pkgWithoutBuiltCheck, pkgSource);
+  assert.ok(
+    validatePackageBuildWiring(pkgWithoutBuiltCheck).length > 0,
+    "package build guard must fail if validate:built-embeds is removed from build script",
+  );
+
+  // Pure content checks
+  assert.deepEqual(
+    validateBuiltHtmlContent(
+      "server/pages/community/post.html",
+      '<!DOCTYPE html><html><body><button data-keploy-yt-embed="PUgwmeYPKR4">Play video</button>' +
+        '<script id="__NEXT_DATA__" type="application/json">{"html":"\\u003ciframe src=\\"x\\"\\u003e"}</script></body></html>',
+    ),
+    [],
+  );
+
+  for (const badTag of [
+    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+    '<IFRAME src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></IFRAME>',
+    '<object data="https://www.youtube.com/embed/PUgwmeYPKR4"></object>',
+    '<embed src="https://www.youtube.com/embed/PUgwmeYPKR4">',
+    '</iframe>',
+  ]) {
+    const errs = validateBuiltHtmlContent(
+      "server/pages/community/bad.html",
+      `<!DOCTYPE html><html><body>${badTag}</body></html>`,
+    );
+    assert.ok(errs.length > 0, `built-HTML scanner must fail on injected ${badTag}`);
+    assert.match(errs[0], /server\/pages\/community\/bad\.html/);
+  }
+
+  // Directory scanner checks
+  const tmpNext = fs.mkdtempSync(path.join(os.tmpdir(), "keploy-built-embeds-test-"));
+  try {
+    // Missing server/pages must fail
+    const missingRes = validateBuiltEmbeds(tmpNext);
+    assert.ok(missingRes.errors.length > 0, "must fail when server/pages does not exist");
+
+    // Empty server/pages must fail
+    const pagesDir = path.join(tmpNext, "server", "pages", "community");
+    fs.mkdirSync(pagesDir, { recursive: true });
+    const emptyRes = validateBuiltEmbeds(tmpNext);
+    assert.ok(emptyRes.errors.length > 0, "must fail when zero .html files exist");
+
+    // Clean pages pass
+    fs.writeFileSync(
+      path.join(pagesDir, "clean-post.html"),
+      '<!DOCTYPE html><html><body><span class="keploy-yt-embed"><button data-keploy-yt-embed="PUgwmeYPKR4">Play</button></span></body></html>',
+    );
+    const cleanRes = validateBuiltEmbeds(tmpNext);
+    assert.equal(cleanRes.filesScanned, 1);
+    assert.deepEqual(cleanRes.errors, []);
+
+    // Injected <IFRAME> in nested app/ or pages/ fails with file path
+    const injectedPath = path.join(pagesDir, "leaked.html");
+    fs.writeFileSync(
+      injectedPath,
+      '<!DOCTYPE html><html><body><p>a<IFRAME src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></IFRAME></p></body></html>',
+    );
+    const leakedRes = validateBuiltEmbeds(tmpNext);
+    assert.equal(leakedRes.filesScanned, 2);
+    assert.equal(leakedRes.errors.length, 1);
+    assert.match(leakedRes.errors[0], /server\/pages\/community\/leaked\.html/);
+  } finally {
+    fs.rmSync(tmpNext, { recursive: true, force: true });
   }
 });

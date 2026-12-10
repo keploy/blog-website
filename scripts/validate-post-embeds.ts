@@ -12,10 +12,15 @@
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { defaultTreeAdapter, html as parse5Html, parseFragment } from "parse5";
 import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CrittersModule: any = require("critters");
+const Critters = CrittersModule.default || CrittersModule;
 
 const HTML_NS = parse5Html.NS.HTML;
 const EMBED_TAG_NAMES = new Set(["iframe", "object", "embed"]);
@@ -446,6 +451,33 @@ export function validatePlaywrightWorkflowWiring(workflowYaml: string): string[]
   }
   if (!/^\s*run:\s*npm\s+run\s+test:unit\b/m.test(workflowYaml)) {
     errors.push(".github/workflows/playwright.yml must run `npm run test:unit`");
+  }
+
+  return errors;
+}
+
+export function validatePackageBuildWiring(packageJsonSource: string): string[] {
+  const errors: string[] = [];
+  let parsed: any;
+  try {
+    parsed = JSON.parse(packageJsonSource);
+  } catch (err) {
+    errors.push(`package.json is not valid JSON: ${String(err)}`);
+    return errors;
+  }
+
+  const buildScript = parsed?.scripts?.build;
+  if (typeof buildScript !== "string" || !/\bvalidate:built-embeds\b/.test(buildScript)) {
+    errors.push('package.json "build" script must invoke `npm run validate:built-embeds`');
+  }
+  const builtCheckScript = parsed?.scripts?.["validate:built-embeds"];
+  if (
+    typeof builtCheckScript !== "string" ||
+    !builtCheckScript.includes("validate-built-embeds")
+  ) {
+    errors.push(
+      'package.json must define "validate:built-embeds" invoking scripts/validate-built-embeds.mjs',
+    );
   }
 
   return errors;
@@ -968,23 +1000,217 @@ export function runEmbedSmokeChecks(): string[] {
   return errors;
 }
 
-function main() {
+const FIXTURE_YT = "https://www.youtube.com/embed/PUgwmeYPKR4";
+const FIXTURE_NC = "https://www.youtube-nocookie.com/embed/PUgwmeYPKR4";
+
+export const EMBED_SANITIZER_FIXTURES: Readonly<Record<string, string>> = {
+  "split-comment-iframe": `<h2>Intro</h2><p>Before.</p><!-- old section <pre>x</pre> <iframe src="${FIXTURE_YT}"></iframe> --><p>After.</p>`,
+  "split-textarea-iframe": `<h2>Intro</h2><textarea><pre>x</pre><iframe src="${FIXTURE_YT}"></iframe></textarea><p>After.</p>`,
+  "split-attr-iframe": `<h2>Intro</h2><p><a title="<pre>x</pre><iframe src='${FIXTURE_YT}'></iframe>">t</a></p><p>After.</p>`,
+  "object-youtube": `<h2>Intro</h2><p><object data="${FIXTURE_YT}" type="text/html" width="560" height="315"></object></p>`,
+  "embed-youtube": `<h2>Intro</h2><p><embed src="${FIXTURE_YT}" type="text/html" width="560" height="315"></p>`,
+  "script-twitter-control": `<h2>Intro</h2><blockquote class="twitter-tweet"><p>t</p><a href="https://twitter.com/keployio/status/1">x</a></blockquote><script async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>`,
+  "script-gist-control": `<h2>Intro</h2><script src="https://gist.github.com/octocat/6cad326836d38bd3a7ae.js"></script>`,
+  "img-ytimg-control": `<h2>Intro</h2><p><img src="https://i.ytimg.com/vi/PUgwmeYPKR4/hqdefault.jpg" alt="thumb"></p>`,
+  "case-order-variants": `<h2>Intro</h2><p><IFRAME TITLE="Case" ALLOWFULLSCREEN SRC="https://WWW.YouTube.COM/embed/PUgwmeYPKR4?feature=oembed"></IFRAME></p><p><iframe allow=autoplay title=b src=//youtu.be/PUgwmeYPKR4?t=1m5s></iframe></p><p><iframe src="${FIXTURE_NC}" src="https://evil.example/"></iframe></p><p><iframe src="about:blank" data-src="https://player.vimeo.com/video/76979871"></iframe></p><p><iframe src="https://www.youtube.com/embed/videoseries?list=PLx"></iframe></p>`,
+  "title-xss-variants": `<h2>Intro</h2><p><iframe title='"><img src=x onerror="window.__xss=1">' src="${FIXTURE_YT}"></iframe></p><p><iframe src="javascript:window.__xss=2"></iframe><iframe src="https://x.example/a?&quot;&gt;&lt;img src=x onerror=window.__xss=3&gt;"></iframe></p>`,
+  "plain-youtube-figure": `<h2>Intro</h2><p>Watch:</p><figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube"><div class="wp-block-embed__wrapper"><iframe title="Keploy demo" width="500" height="281" src="${FIXTURE_YT}?feature=oembed" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div></figure><pre><code>echo hi</code></pre><p>After.</p>`,
+  "col-leading-iframe": `<col><iframe width="560" height="315" src="${FIXTURE_YT}" title="Demo" allowfullscreen></iframe><h2>Intro</h2><p>Normal post body continues here.</p>`,
+  "col-after-text-iframe": `Intro text <col><iframe src="${FIXTURE_YT}"></iframe><p>Body.</p>`,
+  "select-nocookie-iframe": `<h2>Intro</h2><p>Before.</p><select><iframe width="560" height="315" src="${FIXTURE_NC}" title="Demo"></iframe></select><p>After.</p>`,
+  "select-youtube-iframe": `<h2>Intro</h2><p>Before.</p><select><iframe src="${FIXTURE_YT}"></iframe></select><p>After.</p>`,
+  "select-maps-iframe": `<h2>Intro</h2><select><iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12"></iframe></select><p>After.</p>`,
+  "select-option-nocookie-iframe": `<h2>Intro</h2><p><select><option selected>pick<iframe src="${FIXTURE_NC}"></iframe></option></select></p><p>After.</p>`,
+  "cross-sink-textarea-nocookie": `<h2>Intro</h2><p>Before.</p><textarea><pre></textarea><!--</pre><!-- </textarea><iframe src="${FIXTURE_NC}"></iframe> --><p>After.</p>`,
+  "cross-sink-textarea-youtube": `<h2>Intro</h2><p>Before.</p><textarea><pre></textarea><!--</pre><!-- </textarea><iframe src="${FIXTURE_YT}"></iframe> --><p>After.</p>`,
+  "cross-sink-noscript-nocookie": `<h2>Intro</h2><p>Before.</p><noscript><pre></noscript><!--</pre><!-- </noscript><iframe src="${FIXTURE_NC}"></iframe> --><p>After.</p>`,
+  "foreign-content-mix": `<h2>Intro</h2><svg><foreignObject><iframe src="${FIXTURE_NC}"></iframe></foreignObject></svg><math><mtext><iframe src="${FIXTURE_NC}"></iframe></mtext></math><math><annotation-xml encoding="text/html"><iframe src="${FIXTURE_NC}"></iframe></annotation-xml></math><svg></p><style><a id="</style><iframe src='${FIXTURE_NC}'></iframe>"></a></style></svg><svg><![CDATA[</svg><iframe src="${FIXTURE_NC}"></iframe>]]></svg><!-- --!><iframe src="${FIXTURE_NC}"></iframe><!--><iframe src="${FIXTURE_NC}"></iframe><template><template><iframe src="${FIXTURE_NC}"></iframe></template></template><div><template shadowrootmode="open"><iframe src="${FIXTURE_NC}"></iframe></template></div><iframe srcdoc="<iframe src='${FIXTURE_NC}'></iframe>"></iframe><noscript><p title="</noscript><iframe src='${FIXTURE_NC}'></iframe>"></p></noscript><p>After.</p>`,
+  "table-context-embeds": `<h2>Intro</h2><table><tr><td><iframe src="${FIXTURE_NC}"></iframe></td></tr><iframe src="${FIXTURE_YT}"></iframe></table><table><caption><object data="${FIXTURE_YT}"></object></caption></table><p>After.</p>`,
+  "rawtext-textarea-closing-p-nocookie": `<h2>Intro</h2><p>Before.</p><p><textarea></p><iframe src="${FIXTURE_NC}" title="Demo"></iframe></textarea></p><p>After.</p>`,
+  "rawtext-textarea-closing-p-youtube": `<h2>Intro</h2><p>Before.</p><p><textarea></p><iframe src="${FIXTURE_YT}"></iframe></textarea></p><p>After.</p>`,
+  "rawtext-xmp-closing-p-nocookie": `<h2>Intro</h2><p>Before.</p><p><xmp></p><iframe src="${FIXTURE_NC}"></iframe></xmp></p><p>After.</p>`,
+  "rawtext-noembed-closing-p-nocookie": `<h2>Intro</h2><p>Before.</p><p><noembed></p><iframe src="${FIXTURE_NC}"></iframe></noembed></p><p>After.</p>`,
+  "rawtext-noframes-closing-p-nocookie": `<h2>Intro</h2><p>Before.</p><p><noframes></p><iframe src="${FIXTURE_NC}"></iframe></noframes></p><p>After.</p>`,
+  "rawtext-textarea-closing-div-nocookie": `<h2>Intro</h2><p>Before.</p><textarea></div><iframe src="${FIXTURE_NC}"></iframe></textarea><p>After.</p>`,
+  "rawtext-textarea-object": `<h2>Intro</h2><p><textarea></p><object data="${FIXTURE_YT}" type="text/html"></object></textarea></p><p>After.</p>`,
+  "rawtext-control-textarea": `<h2>Intro</h2><p>Before.</p><textarea><iframe src="${FIXTURE_NC}"></iframe></textarea><p>After.</p>`,
+  "noscript-encoded-attr-breakout": `<h2>Intro</h2><p>Before.</p><noscript><p title="&lt;/noscript&gt;&lt;iframe src='${FIXTURE_NC}'&gt;&lt;/iframe&gt;">x</p></noscript><p>After.</p>`,
+  "stray-lt-orphan-endtag-paragraph": `<h2>Intro</h2><p>Before.</p><p>a<</x>iframe src="${FIXTURE_NC}" title="Demo"><</x>/iframe>b</p><p>After.</p>`,
+  "stray-lt-orphan-endtag-youtube": `<h2>Intro</h2><p>Before.</p><p>a<</x>iframe src="${FIXTURE_YT}"><</x>/iframe>b</p><p>After.</p>`,
+  "stray-lt-orphan-endtag-xmp": `<h2>Intro</h2><p>Before.</p><xmp><</x>/xmp><</x>iframe src="${FIXTURE_NC}"><</x>/iframe></xmp><p>After.</p>`,
+  "stray-lt-orphan-endtag-noscript": `<h2>Intro</h2><p>Before.</p><noscript><</x>/noscript><</x>iframe src="${FIXTURE_NC}"><</x>/iframe></noscript><p>After.</p>`,
+  "stray-lt-orphan-endtag-textarea": `<h2>Intro</h2><p>Before.</p><textarea><</x>/textarea><</x>iframe src="${FIXTURE_NC}"><</x>/iframe></textarea><p>After.</p>`,
+  "stray-lt-orphan-endtag-object": `<h2>Intro</h2><p>Before.</p><p>a<</x>object data="${FIXTURE_YT}" type="text/html"><</x>/object>b</p><p>After.</p>`,
+  "stray-lt-orphan-endtag-embed": `<h2>Intro</h2><p>Before.</p><p>a<</x>embed src="${FIXTURE_YT}" type="text/html">b</p><p>After.</p>`,
+  "stray-lt-orphan-endtag-with-real-iframe": `<h2>Intro</h2><p>Before.</p><iframe src="${FIXTURE_YT}" title="Real"></iframe><p>a<</x>iframe src="${FIXTURE_NC}"><</x>/iframe>b</p><p>After.</p>`,
+  "stray-lt-comment-control": `<h2>Intro</h2><p>Before.</p><p>a<<!---->iframe src="${FIXTURE_NC}">b</p><p>After.</p>`,
+  "legacy-lt-entity-xmp": `<h2>Intro</h2><p>Before.</p><xmp>&lt/xmp&gt;&ltiframe src="${FIXTURE_NC}"&gt;&lt/iframe&gt;</xmp><p>After.</p>`,
+  "entity-encoded-embed-text": `<h2>Intro</h2><p>Before.</p><p>&lt;iframe src="${FIXTURE_NC}"&gt;&lt;/iframe&gt; | &#60;iframe src="${FIXTURE_NC}"&#62; | &#x3C;IFRAME src="${FIXTURE_NC}"&#x3E; | &ltiframe src="${FIXTURE_NC}"&gt;</p><p>After.</p>`,
+  "nul-and-whitespace-tag-names": `<h2>Intro</h2><p>Before.</p><p><ifr\u0000ame src="${FIXTURE_NC}"></ifr\u0000ame></p><p><iframe\u0000 src="${FIXTURE_NC}"></iframe></p><p>< iframe src="${FIXTURE_NC}"></p><p><\niframe src="${FIXTURE_NC}"></p><p>After.</p>`,
+  "case-slash-tab-formfeed-iframes": `<h2>Intro</h2><p>Before.</p><IFRAME\tsrc="${FIXTURE_NC}"></IFRAME><iframe/src="${FIXTURE_NC}"></iframe><IfRaMe\nSRC="${FIXTURE_NC}"></iFrAmE><iframe\fsrc="${FIXTURE_NC}"></iframe><p>After.</p>`,
+  "select-table-optgroup-option-iframe": `<h2>Intro</h2><p>Before.</p><table><tr><td><select><optgroup><option selected>x<iframe src="${FIXTURE_NC}"></iframe></option></optgroup></select></td></tr></table><p>After.</p>`,
+  "foreign-svg-math-style-embeds": `<h2>Intro</h2><p>Before.</p><svg><desc><iframe src="${FIXTURE_NC}"></iframe></desc><title><iframe src="${FIXTURE_NC}"></iframe></title></svg><math><annotation-xml encoding="text/html"><iframe src="${FIXTURE_NC}"></iframe></annotation-xml><mi><iframe src="${FIXTURE_NC}"></iframe></mi></math><svg><style>&lt;/style&gt;&lt;iframe src="${FIXTURE_NC}"&gt;</style></svg><p>After.</p>`,
+  "nested-and-shadow-templates": `<h2>Intro</h2><p>Before.</p><template><template><template><iframe src="${FIXTURE_NC}"></iframe></template></template></template><div><template shadowrootmode="open"><template><iframe src="${FIXTURE_NC}"></iframe></template><iframe src="${FIXTURE_NC}"></iframe></template></div><p>After.</p>`,
+  "svg-math-html-cdata-embeds": `<h2>Intro</h2><p>Before.</p><svg><![CDATA[</svg><iframe src="${FIXTURE_NC}"></iframe>]]></svg><math><![CDATA[x]]><mtext><iframe src="${FIXTURE_NC}"></iframe></mtext></math><![CDATA[<iframe src="${FIXTURE_NC}">]]><p>After.</p>`,
+  "fidelity-generics-with-noscript": `<h2>Intro</h2><p>Before.</p><p>Use <code>List&lt;Object&gt;</code> and <code>Promise&lt;object&gt;</code>.</p><noscript><img src="/blog/x.png" alt=""></noscript><p>After.</p>`,
+  "sink-excerpt-stray-lt-orphan-endtag": `<p>Excerpt a<</x>iframe src="${FIXTURE_NC}"><</x>/iframe>b</p>`,
+  "sink-title-stray-lt-orphan-endtag": `Title a<</x>iframe src="${FIXTURE_NC}"><</x>/iframe>b`,
+  "sink-bio-stray-lt-orphan-endtag-xmp": `<xmp><</x>/xmp><</x>iframe src="${FIXTURE_NC}"><</x>/iframe></xmp>`,
+  "control-plain-text-comparisons": `<p>a < b and c<d and x <= y</p>`,
+  "stray-lt-orphan-endtag-noembed": `<h2>Intro</h2><noembed><</x>/noembed><</x>iframe src="${FIXTURE_NC}"><</x>/iframe></noembed><p>After.</p>`,
+  "stray-lt-orphan-endtag-noframes": `<h2>Intro</h2><noframes><</x>/noframes><</x>iframe src="${FIXTURE_NC}"><</x>/iframe></noframes><p>After.</p>`,
+  "stray-lt-orphan-endtag-plaintext": `<h2>Intro</h2><plaintext><</x>iframe src="${FIXTURE_NC}"><</x>/iframe>`,
+  "stray-lt-orphan-endtag-style": `<h2>Intro</h2><style>a<</x>/style><</x>iframe src="${FIXTURE_NC}"></style><p>After.</p>`,
+  "stray-lt-orphan-endtag-script": `<h2>Intro</h2><script>const a = "<</x>/script><</x>iframe src='${FIXTURE_NC}'>";</script><p>After.</p>`,
+  "stray-lt-orphan-endtag-svg-style": `<h2>Intro</h2><svg><style>a<</x>/style><</x>iframe src="${FIXTURE_NC}"></style></svg><p>After.</p>`,
+  "stray-lt-orphan-endtag-title": `<h2>Intro</h2><title><</x>/title><</x>iframe src="${FIXTURE_NC}"></title><p>After.</p>`,
+};
+
+export function buildOrphanEndTagFuzzPayloads(): Array<{ id: string; html: string }> {
+  const orphans = ["</x>", "</>", "</div >", "</span\t>", "</1>", "</foo-bar>", "</IFRAME>"];
+  const targets = [
+    { name: "iframe", open: `iframe src="${FIXTURE_NC}">`, close: "/iframe>" },
+    { name: "IFRAME", open: `IFRAME src="${FIXTURE_YT}">`, close: "/IFRAME>" },
+    { name: "object", open: `object data="${FIXTURE_YT}" type="text/html">`, close: "/object>" },
+    { name: "embed", open: `embed src="${FIXTURE_YT}" type="text/html">`, close: "" },
+  ];
+  const wrappers: Array<{ name: string; wrap: (inner: string) => string }> = [
+    { name: "p", wrap: (s) => `<p>a${s}b</p>` },
+    { name: "xmp", wrap: (s) => `<xmp>${s}</xmp>` },
+    { name: "noembed", wrap: (s) => `<noembed>${s}</noembed>` },
+    { name: "noframes", wrap: (s) => `<noframes>${s}</noframes>` },
+    { name: "noscript", wrap: (s) => `<noscript>${s}</noscript>` },
+    { name: "textarea", wrap: (s) => `<textarea>${s}</textarea>` },
+    { name: "title", wrap: (s) => `<title>${s}</title>` },
+    { name: "select", wrap: (s) => `<select>${s}</select>` },
+    { name: "plaintext", wrap: (s) => `<plaintext>${s}` },
+  ];
+
+  const payloads: Array<{ id: string; html: string }> = [];
+  for (const wrapper of wrappers) {
+    for (const orphan of orphans) {
+      for (const target of targets) {
+        const inner = `<${orphan}${target.open}${target.close ? `<${orphan}${target.close}` : ""}`;
+        payloads.push({
+          id: `fuzz-${wrapper.name}-${target.name}-${orphan.replace(/[^a-z0-9]/gi, "_")}`,
+          html: wrapper.wrap(inner),
+        });
+      }
+    }
+  }
+  return payloads;
+}
+
+export async function runCrittersEmbedSmokeChecks(): Promise<string[]> {
+  const errors: string[] = [];
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), "keploy-blog-critters-"));
+
+  try {
+    fs.mkdirSync(path.join(distDir, "static", "css"), { recursive: true });
+    fs.writeFileSync(
+      path.join(distDir, "static", "css", "embed-check.css"),
+      "h2{font-weight:700}p{margin:0}.c{color:#222}.unused{color:red}",
+    );
+
+    const critters = new Critters({
+      ssrMode: true,
+      reduceInlineStyles: false,
+      path: distDir,
+      publicPath: "/blog/_next/",
+      preload: "media",
+      fonts: false,
+      logLevel: "silent",
+    });
+
+    let inlinedCount = 0;
+
+    for (const [id, input] of Object.entries(EMBED_SANITIZER_FIXTURES)) {
+      const out = sanitizePostEmbeds(input);
+      if (RAW_EMBED_TAG_RE.test(out)) {
+        errors.push(`fixture "${id}" left raw embed tag in sanitizer output`);
+      }
+      if (sanitizePostEmbeds(out) !== out) {
+        errors.push(`fixture "${id}" sanitizer output is not idempotent`);
+      }
+
+      const wrap = id.startsWith("sink-title")
+        ? ['<h3><a href="/blog/example">', "</a></h3>"]
+        : ['<div class="c">', "</div>"];
+      const doc =
+        '<!DOCTYPE html><html><head><link rel="stylesheet" href="/blog/_next/static/css/embed-check.css"></head>' +
+        `<body><div id="post-body-check">${wrap[0]}${out}${wrap[1]}</div><p>tail</p></body></html>`;
+      const processed: string = await critters.process(doc);
+      if (/<style>[^<]*font-weight/.test(processed)) {
+        inlinedCount++;
+      }
+      if (RAW_EMBED_TAG_RE.test(processed)) {
+        errors.push(`fixture "${id}" leaked raw embed tag after Critters optimizeCss`);
+      }
+
+      const fragmentDoc = `${wrap[0]}${out}${wrap[1]}`;
+      const critOnce: string = await critters.process(fragmentDoc);
+      const critTwice: string = await critters.process(critOnce);
+      if (RAW_EMBED_TAG_RE.test(critOnce)) {
+        errors.push(`fixture "${id}" leaked raw embed tag after Critters fragment pass`);
+      }
+      if (critTwice !== critOnce) {
+        errors.push(`fixture "${id}" is not a Critters fixed point`);
+      }
+      if (
+        fragmentContainsHtmlEmbed(critOnce, true) ||
+        fragmentContainsHtmlEmbed(critOnce, false)
+      ) {
+        errors.push(`fixture "${id}" produced an HTML embed element after Critters`);
+      }
+      const resanitized = sanitizePostEmbeds(critOnce);
+      if (RAW_EMBED_TAG_RE.test(resanitized)) {
+        errors.push(`fixture "${id}" failed sanitizer invariant after Critters roundtrip`);
+      }
+    }
+
+    if (inlinedCount === 0) {
+      errors.push("Critters smoke check never inlined CSS (check test stylesheet path)");
+    }
+
+    for (const tc of buildOrphanEndTagFuzzPayloads()) {
+      const out = sanitizePostEmbeds(tc.html);
+      if (RAW_EMBED_TAG_RE.test(out)) {
+        errors.push(`fuzz "${tc.id}" left raw embed tag in sanitizer output`);
+        continue;
+      }
+      const critOut: string = await critters.process(`<div class="c">${out}</div>`);
+      if (RAW_EMBED_TAG_RE.test(critOut)) {
+        errors.push(`fuzz "${tc.id}" leaked raw embed tag after Critters`);
+      }
+    }
+  } finally {
+    fs.rmSync(distDir, { recursive: true, force: true });
+  }
+
+  return errors;
+}
+
+async function main() {
   const repoRoot = path.resolve(__dirname, "..");
   const postBodyPath = path.join(repoRoot, "components/post-body.tsx");
   const workflowPath = path.join(repoRoot, ".github/workflows/playwright.yml");
   const nextConfigPath = path.join(repoRoot, "next.config.js");
   const vercelJsonPath = path.join(repoRoot, "vercel.json");
+  const packageJsonPath = path.join(repoRoot, "package.json");
   const postBodySource = fs.readFileSync(postBodyPath, "utf8");
   const workflowSource = fs.readFileSync(workflowPath, "utf8");
   const nextConfigSource = fs.readFileSync(nextConfigPath, "utf8");
   const vercelJsonSource = fs.readFileSync(vercelJsonPath, "utf8");
+  const packageJsonSource = fs.readFileSync(packageJsonPath, "utf8");
 
   const errors = [
     ...validatePostBodyEmbedWiring(postBodySource),
     ...validateRepoHtmlSinks(repoRoot),
     ...validatePlaywrightWorkflowWiring(workflowSource),
+    ...validatePackageBuildWiring(packageJsonSource),
     ...validateCspHeaders(nextConfigSource, vercelJsonSource),
     ...runEmbedSmokeChecks(),
+    ...(await runCrittersEmbedSmokeChecks()),
   ];
 
   if (errors.length > 0) {
@@ -995,10 +1221,13 @@ function main() {
   }
 
   console.log(
-    "ok  all repo HTML sinks sanitize via sanitizePostEmbeds, output invariant holds, CSP blocks plugins/youtube.com frames, and CI runs validate:embeds.",
+    "ok  all repo HTML sinks sanitize via sanitizePostEmbeds, Critters fixed-point and output invariant hold, build checks built HTML, CSP blocks plugins/youtube.com frames, and CI runs validate:embeds.",
   );
 }
 
 if (require.main === module) {
-  main();
+  main().catch((err) => {
+    console.error(`ERROR ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
 }
