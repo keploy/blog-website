@@ -1,3 +1,5 @@
+import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
+
 export interface AuthorData {
   avatarUrl: string;
   name: string;
@@ -16,7 +18,7 @@ export const extractAuthorData = (html: string): AuthorData => {
   }
 
   const tempDiv = document.createElement("div");
-  tempDiv.innerHTML = html;
+  tempDiv.innerHTML = sanitizePostEmbeds(html || "");
 
   const avatarImgElement = tempDiv.querySelector(".pp-author-boxes-avatar img");
   const authorNameElement = tempDiv.querySelector(".pp-author-boxes-name a");

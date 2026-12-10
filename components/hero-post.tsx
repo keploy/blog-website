@@ -3,6 +3,7 @@ import Date from "./date";
 import CoverImage from "./cover-image";
 import Link from "next/link";
 import { Post } from "../types/post";
+import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 
 interface Props extends Pick<Post, "title" | "date" | "excerpt" | "slug"> {
   coverImage: Post["featuredImage"];
@@ -49,7 +50,7 @@ export default function HeroPost({
           <Link
             href={`${basePath}/${slug}`}
             className="hero-title-link title-link bg-gradient-to-r from-orange-200 to-orange-100 bg-[length:0px_10px] bg-left-bottom bg-no-repeat transition-[background-size] duration-500 hover:bg-[length:100%_10px] group-hover:bg-[length:100%_10px]"
-            dangerouslySetInnerHTML={{ __html: title }}
+            dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(title) }}
           ></Link>
         </h3>
       </div>
@@ -63,7 +64,7 @@ export default function HeroPost({
       <div>
         <div
           className="body xl:text-md text-md leading-relaxed mb-4 text-slate-600"
-          dangerouslySetInnerHTML={{ __html: excerpt }}
+          dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(excerpt) }}
         />
       </div>
     </div>

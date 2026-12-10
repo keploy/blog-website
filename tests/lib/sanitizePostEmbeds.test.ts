@@ -21,6 +21,8 @@ import {
   validateCspHeaders,
   validatePlaywrightWorkflowWiring,
   validatePostBodyEmbedWiring,
+  validateRepoHtmlSinks,
+  validateSourceFileHtmlSinks,
 } from "../../scripts/validate-post-embeds";
 
 const HTML_NS = parse5Html.NS.HTML;
@@ -511,8 +513,19 @@ test("preserves <iframe...> text inside quoted attributes of other tags without 
     '<div id="holder" data-snippet="<iframe src=\'https://www.youtube.com/embed/PUgwmeYPKR4\'></iframe>">Safe text</div>';
   const out = sanitizePostEmbeds(html);
 
-  assert.equal(out, html);
+  assert.equal(/<\/?(?:iframe|object|embed)\b/i.test(out), false, "output invariant must escape raw embed tags");
   assert.equal(/data-keploy-yt-embed=/i.test(out), false);
+  assert.equal(sanitizePostEmbeds(out), out, "output must be idempotent");
+
+  // Parsed DOM attribute value remains intact without breaking out into a card.
+  const frag = parseDivFragment(out, true);
+  const holder = (frag.childNodes as any[]).find((n) => n.tagName === "div");
+  assert.ok(holder, "must preserve holder div");
+  const snippetAttr = (holder.attrs || []).find((a: { name: string }) => a.name === "data-snippet");
+  assert.equal(
+    snippetAttr?.value,
+    "<iframe src='https://www.youtube.com/embed/PUgwmeYPKR4'></iframe>",
+  );
 });
 
 test("still sanitizes iframes inside noscript and template elements and avoids double entity decoding", () => {
@@ -1251,19 +1264,207 @@ test("neutralizes </noscript> inside rewritten noscript subtrees so arbitrary ma
 
 test("fails closed by escaping remaining embed tags when adversarial mXSS nesting exceeds pass budget", () => {
   // Each <form><math><mtext></form><form><mglyph><style></math> layer reveals
-  // one deeper <iframe> on every parse/serialize roundtrip. 14 chained layers
+  // one deeper embed on every parse/serialize roundtrip. 14 chained layers
   // exceed MAX_SANITIZE_PASSES (6 iterations x 2 scripting modes = 12 steps),
-  // exercising the fail-closed escape path directly.
+  // exercising the output-invariant escape across <iframe>, <object>, and <embed>.
   const layer =
     '<iframe src="https://example.org/layer"></iframe>' +
     "<form><math><mtext></form><form><mglyph><style></math>";
-  const deepPayload =
-    layer.repeat(14) +
-    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+  const tails = [
+    {
+      name: "iframe tail",
+      tail: '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
+      escapedPattern: /&lt;iframe\b/i,
+    },
+    {
+      name: "object tail",
+      tail: '<object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></object>',
+      escapedPattern: /&lt;object\b/i,
+    },
+    {
+      name: "embed tail",
+      tail: '<embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html">',
+      escapedPattern: /&lt;embed\b/i,
+    },
+  ];
 
-  const out = sanitizePostEmbeds(deepPayload);
-  assert.equal(countHtmlEmbeds(out, true), 0, "fail-closed output must have 0 JS-on embeds");
-  assert.equal(countHtmlEmbeds(out, false), 0, "fail-closed output must have 0 JS-off embeds");
-  assert.equal(sanitizePostEmbeds(out), out, "fail-closed output must be idempotent");
-  assert.match(out, /&lt;iframe\b/i, "must trigger fail-closed escaping when pass budget is exhausted");
+  for (const tc of tails) {
+    const out = sanitizePostEmbeds(layer.repeat(14) + tc.tail);
+    assert.equal(
+      /<\/?(?:iframe|object|embed)\b/i.test(out),
+      false,
+      `${tc.name}: output must contain zero raw embed tags`,
+    );
+    assert.equal(countHtmlEmbeds(out, true), 0, `${tc.name}: fail-closed output must have 0 JS-on embeds`);
+    assert.equal(countHtmlEmbeds(out, false), 0, `${tc.name}: fail-closed output must have 0 JS-off embeds`);
+    assert.equal(sanitizePostEmbeds(out), out, `${tc.name}: fail-closed output must be idempotent`);
+    assert.match(out, tc.escapedPattern, `${tc.name}: must escape remaining embed tag`);
+  }
+});
+
+test("enforces parser-independent output invariant across <select>, rawtext elements, and cross-sink splits", () => {
+  const NC = "https://www.youtube-nocookie.com/embed/PUgwmeYPKR4";
+  const YT = "https://www.youtube.com/embed/PUgwmeYPKR4";
+
+  const differentialCases = [
+    { name: "<select> nocookie iframe", html: `<p>a</p><select><iframe src="${NC}"></iframe></select><p>b</p>` },
+    { name: "<select> youtube iframe", html: `<p>a</p><select><iframe src="${YT}"></iframe></select><p>b</p>` },
+    { name: "<select><option> iframe", html: `<select><option>x<iframe src="${NC}"></iframe></option></select>` },
+    { name: "<select><div> iframe", html: `<select><div><iframe src="${NC}"></iframe></div></select>` },
+    { name: "<select> object", html: `<select><object data="${YT}" type="text/html"></object></select>` },
+    { name: "<select> embed", html: `<select><embed src="${YT}" type="text/html"></select>` },
+    { name: "table td <select> iframe", html: `<table><tr><td><select><iframe src="${NC}"></iframe></select></td></tr></table>` },
+    { name: "table <select> iframe", html: `<table><select><iframe src="${NC}"></iframe></select></table>` },
+    { name: "<selectedcontent> iframe", html: `<select><button><selectedcontent></selectedcontent></button><option selected>v<iframe src="${NC}"></iframe></option></select>` },
+    { name: "textarea closing p differential", html: `<p><textarea></p><iframe src="${NC}"></iframe></textarea></p>` },
+    { name: "xmp closing p differential", html: `<p><xmp></p><iframe src="${NC}"></iframe></xmp></p>` },
+    { name: "noembed closing p differential", html: `<p><noembed></p><iframe src="${NC}"></iframe></noembed></p>` },
+    { name: "noframes closing p differential", html: `<p><noframes></p><iframe src="${NC}"></iframe></noframes></p>` },
+    { name: "textarea closing div differential", html: `<textarea></div><iframe src="${NC}"></iframe></textarea>` },
+    { name: "textarea object differential", html: `<p><textarea></p><object data="${YT}" type="text/html"></object></textarea></p>` },
+    { name: "textarea embed differential", html: `<p><textarea></p><embed src="${YT}" type="text/html"></textarea></p>` },
+    { name: "cross-sink textarea pre", html: `<p>a</p><textarea><pre></textarea><!--</pre><!-- </textarea><iframe src="${NC}"></iframe> --><p>b</p>` },
+    { name: "cross-sink style pre", html: `<p>a</p><style><pre></style><!--</pre><!-- </style><iframe src="${NC}"></iframe> --><p>b</p>` },
+    { name: "cross-sink title pre", html: `<p>a</p><title><pre></title><!--</pre><!-- </title><iframe src="${NC}"></iframe> --><p>b</p>` },
+    { name: "cross-sink noscript pre", html: `<p>a</p><noscript><pre></noscript><!--</pre><!-- </noscript><iframe src="${NC}"></iframe> --><p>b</p>` },
+    { name: "cross-sink comment pre", html: `<p>a</p><!--<pre>--></pre><textarea>--><iframe src="${NC}"></iframe></textarea><p>b</p>` },
+  ];
+
+  for (const tc of differentialCases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.equal(
+      /<\/?(?:iframe|object|embed)\b/i.test(out),
+      false,
+      `${tc.name}: output must contain zero raw embed tag bytes`,
+    );
+    assert.equal(countHtmlEmbeds(out, true), 0, `${tc.name}: JS-on DOM must have 0 embeds`);
+    assert.equal(countHtmlEmbeds(out, false), 0, `${tc.name}: JS-off DOM must have 0 embeds`);
+    assert.equal(sanitizePostEmbeds(out), out, `${tc.name}: output must be idempotent`);
+  }
+
+  // Entity-encoded embed tags inside unencoded rawtext elements (<xmp>,
+  // <noembed>, <noframes>, <noscript>) are double-escaped so intermediate
+  // serializers cannot decode them back into live embed tags.
+  const entityRawtextCases = [
+    `<xmp>&lt;/xmp&gt;&lt;iframe src="${NC}"&gt;&lt;/iframe&gt;</xmp>`,
+    `<noembed>&#60;/noembed&#62;&#60;iframe src="${NC}"&#62;&#60;/iframe&#62;</noembed>`,
+    `<noframes>&#x3c;/noframes&#x3e;&#x3c;object data="${YT}"&#x3e;&#x3c;/object&#x3e;</noframes>`,
+    `<noscript>&lt;/noscript&gt;&lt;embed src="${YT}"&gt;</noscript>`,
+  ];
+  for (const html of entityRawtextCases) {
+    const out = sanitizePostEmbeds(html);
+    assert.equal(/<\/?(?:iframe|object|embed)\b/i.test(out), false);
+    assert.equal(
+      /(?:&lt;|&#0*60;?|&#x0*3c;?)(\/?(?:iframe|object|embed)\b)/i.test(out),
+      false,
+      `entity-encoded embed tag inside rawtext element must be double-escaped: ${html}`,
+    );
+    assert.match(out, /&amp;lt;(?:iframe|object|embed)\b/i);
+    assert.equal(sanitizePostEmbeds(out), out, "double-escaped output must be idempotent");
+  }
+});
+
+test("uses aria-label as fallback title for YouTube embeds when title attribute is absent", () => {
+  const cases = [
+    {
+      name: "iframe aria-label",
+      html: '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4" aria-label="Accessible Iframe Demo"></iframe>',
+      expected: "Accessible Iframe Demo",
+    },
+    {
+      name: "object aria-label",
+      html: '<object data="https://www.youtube.com/embed/PUgwmeYPKR4" aria-label="Accessible Object Demo"></object>',
+      expected: "Accessible Object Demo",
+    },
+    {
+      name: "embed aria-label",
+      html: '<embed src="https://www.youtube.com/embed/PUgwmeYPKR4" aria-label="Accessible Embed Demo">',
+      expected: "Accessible Embed Demo",
+    },
+  ];
+
+  for (const tc of cases) {
+    const out = sanitizePostEmbeds(tc.html);
+    assert.match(out, new RegExp(`data-keploy-yt-title="${tc.expected}"`), tc.name);
+    assert.match(out, new RegExp(`aria-label="Play video: ${tc.expected}"`), tc.name);
+  }
+});
+
+test("repo-wide HTML sink guard validates every component and rejects unsanitized dangerouslySetInnerHTML or innerHTML", () => {
+  const repoRoot = path.resolve(__dirname, "../..");
+  assert.deepEqual(validateRepoHtmlSinks(repoRoot), []);
+
+  // Negative check: unsanitized dangerouslySetInnerHTML in any component (e.g. title/excerpt/bio)
+  const unsanitizedHero = `
+    import Link from "next/link";
+    export default function Sample({ excerpt }: { excerpt: string }) {
+      return <div dangerouslySetInnerHTML={{ __html: excerpt }} />;
+    }
+  `;
+  assert.ok(
+    validateSourceFileHtmlSinks("components/sample.tsx", unsanitizedHero).length > 0,
+    "repo guard must reject unsanitized dangerouslySetInnerHTML in any component",
+  );
+
+  // Negative check: unsanitized innerHTML assignment on a div
+  const unsanitizedInnerHtml = `
+    export function parseBio(html: string) {
+      const div = document.createElement("div");
+      div.innerHTML = html;
+      return div.textContent;
+    }
+  `;
+  assert.ok(
+    validateSourceFileHtmlSinks("utils/sample.ts", unsanitizedInnerHtml).length > 0,
+    "repo guard must reject unsanitized innerHTML assignment",
+  );
+
+  // Negative check: <Script> containing dynamic expression or raw embed tag
+  const unsafeScript = `
+    import Script from "next/script";
+    export default function BadScript({ snippet }: { snippet: string }) {
+      return <Script id="x" dangerouslySetInnerHTML={{ __html: snippet }} />;
+    }
+  `;
+  assert.ok(
+    validateSourceFileHtmlSinks("components/bad-script.tsx", unsafeScript).length > 0,
+    "repo guard must reject dynamic <Script> dangerouslySetInnerHTML",
+  );
+
+  const rawEmbedInNoscript = `
+    export default function BadNoscript() {
+      return <noscript dangerouslySetInnerHTML={{ __html: '<iframe src="https://example.com"></iframe>' }} />;
+    }
+  `;
+  assert.ok(
+    validateSourceFileHtmlSinks("components/bad-noscript.tsx", rawEmbedInNoscript).length > 0,
+    "repo guard must reject raw embed tag inside static <noscript>",
+  );
+
+  // Negative check: JSON-LD <script> without safeJsonLdStringify
+  const unsafeJsonLd = `
+    export default function BadJsonLd({ schema }: { schema: unknown }) {
+      return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />;
+    }
+  `;
+  assert.ok(
+    validateSourceFileHtmlSinks("components/bad-jsonld.tsx", unsafeJsonLd).length > 0,
+    "repo guard must reject JSON-LD <script> without safeJsonLdStringify",
+  );
+
+  // Positive check: real component files pass individually
+  for (const rel of [
+    "components/hero-post.tsx",
+    "components/post-card.tsx",
+    "components/AuthorHero.tsx",
+    "components/author-description.jsx",
+    "utils/extractAuthorData.ts",
+  ]) {
+    const src = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    assert.deepEqual(
+      validateSourceFileHtmlSinks(rel, src),
+      [],
+      `${rel} must pass repo HTML sink validation`,
+    );
+  }
 });

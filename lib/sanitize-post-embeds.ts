@@ -37,7 +37,12 @@ type TextNode = DefaultTreeAdapterMap["textNode"];
 const HTML_NS = parse5Html.NS.HTML;
 const MAX_SANITIZE_PASSES = 6;
 const EMBED_TAG_NAMES = new Set(["iframe", "object", "embed"]);
-const EMBED_TAG_HINT_RE = /<(?:iframe|object|embed)\b/i;
+const RAW_EMBED_TAG_TEST_RE = /<\/?(?:iframe|object|embed)\b/i;
+const RAW_EMBED_TAG_REPLACE_RE = /<(\/?(?:iframe|object|embed)\b)/gi;
+const UNENCODED_RAWTEXT_TAG_RE = /<(?:xmp|noembed|noframes|noscript|plaintext)\b/i;
+const ENTITY_ENCODED_EMBED_TAG_RE =
+  /(?:&lt;|&#0*60;?|&#x0*3c;?)(\/?(?:iframe|object|embed)\b)/gi;
+const LEGACY_LT_END_EMBED_RE = /&lt(\/(?:iframe|object|embed)\b)/gi;
 
 function createDivContext(): Element {
   return defaultTreeAdapter.createElement("div", HTML_NS, []);
@@ -352,63 +357,6 @@ function neutralizeNoscriptCloseTag(serializedInner: string): string {
   return serializedInner.replace(/<\/(noscript)/gi, "&lt;/$1");
 }
 
-function fragmentHasHtmlEmbed(
-  parent: ParentNode,
-  scriptingEnabled: boolean,
-): boolean {
-  const children = parent.childNodes;
-  for (let idx = 0; idx < children.length; idx++) {
-    const node = children[idx];
-    if (!isElementNode(node)) continue;
-
-    if (isHtmlEmbedElement(node)) {
-      return true;
-    }
-
-    if (node.tagName === "template" && node.namespaceURI === HTML_NS) {
-      const tpl = node as Template;
-      if (tpl.content && fragmentHasHtmlEmbed(tpl.content, false)) {
-        return true;
-      }
-      if (node.childNodes && fragmentHasHtmlEmbed(node, false)) {
-        return true;
-      }
-      continue;
-    }
-
-    if (node.tagName === "noscript" && node.namespaceURI === HTML_NS) {
-      if (
-        scriptingEnabled &&
-        node.childNodes.length > 0 &&
-        node.childNodes.every(isTextNode)
-      ) {
-        const rawText = node.childNodes.map((n) => n.value).join("");
-        if (EMBED_TAG_HINT_RE.test(rawText)) {
-          const innerFrag = parseDivFragment(rawText, false);
-          if (fragmentHasHtmlEmbed(innerFrag, false)) {
-            return true;
-          }
-        }
-      } else if (
-        node.childNodes.length > 0 &&
-        fragmentHasHtmlEmbed(node, scriptingEnabled)
-      ) {
-        return true;
-      }
-      continue;
-    }
-
-    if (
-      node.childNodes &&
-      node.childNodes.length > 0 &&
-      fragmentHasHtmlEmbed(node, scriptingEnabled)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function sanitizeFragmentNodes(
   parent: ParentNode,
   scriptingEnabled: boolean,
@@ -465,7 +413,7 @@ function sanitizeFragmentNodes(
         node.childNodes.every(isTextNode)
       ) {
         const rawText = node.childNodes.map((n) => n.value).join("");
-        if (EMBED_TAG_HINT_RE.test(rawText)) {
+        if (RAW_EMBED_TAG_TEST_RE.test(rawText)) {
           const innerFrag = parseDivFragment(rawText, false);
           if (sanitizeFragmentNodes(innerFrag, false)) {
             const safeInner = neutralizeNoscriptCloseTag(serialize(innerFrag));
@@ -501,43 +449,57 @@ function sanitizeFragmentNodes(
 /**
  * Rewrites every <iframe>, <object>, and <embed> in CMS HTML to a fixed point
  * across both JS-enabled and JS-disabled HTML5 parsing in a <div> fragment
- * context so zero raw embeds reach SSR or first paint.
+ * context, then unconditionally enforces a parser-independent output invariant
+ * so zero raw embed tag bytes can reach SSR, CSS optimization, or first paint.
  */
 export function sanitizePostEmbeds(html: string): string {
-  if (!html || !EMBED_TAG_HINT_RE.test(html)) {
+  if (!html) {
+    return html;
+  }
+
+  const hasRawEmbed = RAW_EMBED_TAG_TEST_RE.test(html);
+  const hasRawtextRisk = UNENCODED_RAWTEXT_TAG_RE.test(html);
+  if (!hasRawEmbed && !hasRawtextRisk) {
     return html;
   }
 
   let current = html;
 
-  for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass++) {
-    let passChanged = false;
+  if (hasRawEmbed) {
+    for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass++) {
+      let passChanged = false;
 
-    const fragOn = parseDivFragment(current, true);
-    if (sanitizeFragmentNodes(fragOn, true)) {
-      current = serialize(fragOn);
-      passChanged = true;
-    }
+      const fragOn = parseDivFragment(current, true);
+      if (sanitizeFragmentNodes(fragOn, true)) {
+        current = serialize(fragOn);
+        passChanged = true;
+      }
 
-    const fragOff = parseDivFragment(current, false);
-    if (sanitizeFragmentNodes(fragOff, false)) {
-      current = serialize(fragOff);
-      passChanged = true;
-    }
+      const fragOff = parseDivFragment(current, false);
+      if (sanitizeFragmentNodes(fragOff, false)) {
+        current = serialize(fragOff);
+        passChanged = true;
+      }
 
-    if (!passChanged) {
-      return current;
+      if (!passChanged) {
+        break;
+      }
     }
   }
 
-  // Fail closed if an adversarial roundtrip still leaves any <iframe>,
-  // <object>, or <embed> after MAX_SANITIZE_PASSES iterations under either
-  // scripting mode.
-  const stillHasEmbed =
-    fragmentHasHtmlEmbed(parseDivFragment(current, true), true) ||
-    fragmentHasHtmlEmbed(parseDivFragment(current, false), false);
-  if (stillHasEmbed) {
-    return current.replace(/<(\/?(?:iframe|object|embed)\b)/gi, "&lt;$1");
+  // Parser-independent output invariant: unconditionally escape any surviving
+  // raw <iframe>, <object>, or <embed> tag bytes regardless of parser mode
+  // (closing browser <select>, SSR post-processor rawtext, cross-sink splits,
+  // and exhausted fixed-point pass budgets in one guarantee).
+  current = current.replace(RAW_EMBED_TAG_REPLACE_RE, "&lt;$1");
+
+  // When rawtext-like elements that non-HTML5 serializers re-emit unencoded
+  // are present, double-escape entity-encoded embed tags so an intermediate
+  // HTML post-processor cannot decode them back into live embed markup.
+  if (UNENCODED_RAWTEXT_TAG_RE.test(current)) {
+    current = current
+      .replace(ENTITY_ENCODED_EMBED_TAG_RE, "&amp;lt;$1")
+      .replace(LEGACY_LT_END_EMBED_RE, "&amp;lt;$1");
   }
 
   return current;

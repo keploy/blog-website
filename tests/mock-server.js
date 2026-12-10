@@ -84,6 +84,93 @@ const embedFixturePosts = {
             '<object data="javascript:alert(1)"></object>' +
             '<embed src="javascript:alert(1)">',
     ),
+    'embed-select-fixture': makeEmbedFixturePost(
+        'embed-select-fixture',
+        'Select Parser Differential Sanitization Fixture',
+        '<h2>Select Embeds</h2>' +
+            '<p>Before.</p>' +
+            '<select><iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4" title="Select Demo"></iframe></select>' +
+            '<select><option selected>Pick<iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></option></select>' +
+            '<select><div><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></div></select>' +
+            '<table><tr><td><select><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></select></td></tr></table>' +
+            '<select><button><selectedcontent></selectedcontent></button><option selected>v<iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></option></select>' +
+            '<select><object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></object></select>' +
+            '<select><embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></select>' +
+            '<p>After.</p>',
+    ),
+    'embed-rawtext-ssr-fixture': makeEmbedFixturePost(
+        'embed-rawtext-ssr-fixture',
+        'Rawtext SSR Post-Processor Sanitization Fixture',
+        '<h2>Rawtext Elements</h2>' +
+            '<p>Before.</p>' +
+            '<p><textarea></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4" title="Textarea Demo"></iframe></textarea></p>' +
+            '<p><xmp></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></xmp></p>' +
+            '<p><noembed></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></noembed></p>' +
+            '<p><noframes></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></noframes></p>' +
+            '<textarea></div><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></textarea>' +
+            '<p><textarea></p><object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></object></textarea></p>' +
+            '<p><textarea></p><embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></textarea></p>' +
+            '<xmp>&lt;/xmp&gt;&lt;iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"&gt;&lt;/iframe&gt;</xmp>' +
+            '<noembed>&lt;/noembed&gt;&lt;iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"&gt;&lt;/iframe&gt;</noembed>' +
+            '<noframes>&lt;/noframes&gt;&lt;iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"&gt;&lt;/iframe&gt;</noframes>' +
+            '<p>After.</p>',
+    ),
+    'embed-cross-sink-fixture': makeEmbedFixturePost(
+        'embed-cross-sink-fixture',
+        'Cross-Sink Split Sanitization Fixture',
+        '<h2>Cross Sink</h2>' +
+            '<p>Before.</p>' +
+            '<textarea><pre></textarea><!--</pre><!-- </textarea><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> -->' +
+            '<style><pre></style><!--</pre><!-- </style><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> -->' +
+            '<noscript><pre></noscript><!--</pre><!-- </noscript><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> -->' +
+            '<p>After.</p>',
+    ),
+};
+
+const embedSinkAuthorPostsResponse = {
+    data: {
+        posts: {
+            edges: [
+                {
+                    node: {
+                        title: 'Safe Card Title <iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe>',
+                        excerpt: '<p>Safe excerpt <iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe><object data="https://www.youtube.com/embed/PUgwmeYPKR4"></object></p>',
+                        slug: 'embed-consent-e2e-fixture',
+                        date: '2024-06-15T10:00:00',
+                        postId: 9901,
+                        featuredImage: { node: { sourceUrl: '/blog/favicon/Group.png' } },
+                        author: {
+                            node: {
+                                name: 'Embed Sink Author',
+                                firstName: 'Embed',
+                                lastName: 'Sink Author',
+                                avatar: { url: '/blog/favicon/Group.png' },
+                            },
+                        },
+                        ppmaAuthorName: 'Embed Sink Author',
+                        categories: { edges: [{ node: { name: 'community' } }] },
+                        seo: {
+                            metaDesc: 'Author fixture for embed sink verification.',
+                            title: 'Embed Sink Author',
+                        },
+                    },
+                },
+            ],
+        },
+    },
+};
+
+const embedSinkAuthorContentResponse = {
+    data: {
+        postBy: {
+            content:
+                '<div class="pp-multiple-authors-boxes-wrapper">' +
+                '<div class="pp-author-boxes-avatar"><img src="/blog/favicon/Group.png" /></div>' +
+                '<div class="pp-author-boxes-name"><a href="#">Embed Sink Author</a></div>' +
+                '<div class="pp-author-boxes-description">Author bio with embed <iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></div>' +
+                '</div>',
+        },
+    },
 };
 
 const communitySlugs = new Set(
@@ -262,10 +349,17 @@ function handleGraphQL(body) {
     }
 
     if (query.includes('PostsByAuthorName')) {
+        const authorName = String(variables.authorName || '').toLowerCase();
+        if (authorName === 'embed-sink-author' || authorName === 'embed sink author') {
+            return embedSinkAuthorPostsResponse;
+        }
         return authorPostsResponse;
     }
 
     if (query.includes('getContent') || query.includes('postBy')) {
+        if (Number(variables.id || variables.postId) === 9901) {
+            return embedSinkAuthorContentResponse;
+        }
         return postContentResponse;
     }
 

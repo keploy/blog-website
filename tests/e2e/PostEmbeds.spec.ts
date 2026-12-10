@@ -255,4 +255,95 @@ test.describe('Post Body Third-Party Embed Sanitization', () => {
       }
     }
   });
+
+  test('blocks <select>, SSR rawtext post-processor, and cross-sink embed bypasses on built server across SSR, JS-on, and JS-off', async ({
+    browser,
+    request,
+    baseURL,
+  }) => {
+    const slugs = [
+      'embed-select-fixture',
+      'embed-rawtext-ssr-fixture',
+      'embed-cross-sink-fixture',
+    ];
+
+    for (const slug of slugs) {
+      const url = buildFixtureUrl(slug, baseURL);
+      const res = await request.get(url);
+      expect(res.status(), `${slug} SSR status`).toBe(200);
+      const renderedHtml = stripNextData(await res.text());
+      expect(renderedHtml, `${slug} SSR HTML must contain zero raw embed tags`).not.toMatch(
+        /<(?:iframe|object|embed)\b/i,
+      );
+
+      for (const javaScriptEnabled of [true, false]) {
+        const context = await browser.newContext({ javaScriptEnabled });
+        const embedRequests: string[] = [];
+        await context.route('**/*', async (route) => {
+          const reqUrl = route.request().url();
+          if (
+            /^https?:\/\/([^/]*\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be|ytimg\.com|googlevideo\.com)\//i.test(
+              reqUrl,
+            )
+          ) {
+            embedRequests.push(reqUrl);
+            await route.abort();
+            return;
+          }
+          await route.continue();
+        });
+
+        const page = await context.newPage();
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('post-content')).toBeVisible({ timeout: 15000 });
+        await expect(
+          page.locator('iframe, object, embed'),
+          `${slug} (js=${javaScriptEnabled}) document must have 0 raw embeds`,
+        ).toHaveCount(0);
+        expect(
+          embedRequests,
+          `${slug} (js=${javaScriptEnabled}) must make 0 YouTube/nocookie requests`,
+        ).toEqual([]);
+        await context.close();
+      }
+    }
+  });
+
+  test('sanitizes embeds in author bio, card title, and excerpt HTML sinks on built server', async ({
+    browser,
+    request,
+    baseURL,
+  }) => {
+    const authorUrl = baseURL
+      ? `${baseURL.replace(/\/$/, '')}/authors/embed-sink-author`
+      : 'http://localhost:3000/blog/authors/embed-sink-author';
+
+    const res = await request.get(authorUrl);
+    expect(res.status()).toBe(200);
+    const renderedHtml = stripNextData(await res.text());
+    expect(renderedHtml).not.toMatch(/<(?:iframe|object|embed)\b/i);
+
+    const context = await browser.newContext({ javaScriptEnabled: true });
+    const embedRequests: string[] = [];
+    await context.route('**/*', async (route) => {
+      const reqUrl = route.request().url();
+      if (
+        /^https?:\/\/([^/]*\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be|ytimg\.com|googlevideo\.com)\//i.test(
+          reqUrl,
+        )
+      ) {
+        embedRequests.push(reqUrl);
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+
+    const page = await context.newPage();
+    await page.goto(authorUrl, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('post-card').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('iframe, object, embed')).toHaveCount(0);
+    expect(embedRequests).toEqual([]);
+    await context.close();
+  });
 });

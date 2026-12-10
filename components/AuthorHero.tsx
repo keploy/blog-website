@@ -4,6 +4,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { IoLogoLinkedin } from "react-icons/io5";
 import { resolveAuthorAvatar } from "../lib/constants";
+import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 
 interface AuthorHeroProps {
   name: string;
@@ -89,7 +90,7 @@ const AuthorHero: React.FC<AuthorHeroProps> = ({
                 fontWeight: 400,
                 color: "rgb(99, 114, 119)",
               }}
-              dangerouslySetInnerHTML={{ __html: description }}
+              dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(description) }}
             />
           )}
         </div>

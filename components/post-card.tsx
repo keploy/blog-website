@@ -3,6 +3,7 @@ import Date from "./date";
 import CoverImage from "./cover-image";
 import Link from "next/link";
 import { Post } from "../types/post";
+import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 import { animated, easings, useSpring } from "@react-spring/web";
 
 export default function PostCard({
@@ -74,7 +75,7 @@ export default function PostCard({
           <Link
             href={`${basePath}/${slug}`}
             className="line-clamp-2 hover:text-orange-600 transition-colors duration-200"
-            dangerouslySetInnerHTML={{ __html: title }}
+            dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(title) }}
           />
         </h3>
         <div className="flex items-center gap-2 mb-4">
@@ -92,7 +93,7 @@ export default function PostCard({
             lineHeight: "24px",
             color: "rgb(99, 114, 119)",
           }}
-          dangerouslySetInnerHTML={{ __html: cleanedExcerpt }}
+          dangerouslySetInnerHTML={{ __html: sanitizePostEmbeds(cleanedExcerpt) }}
         />
       </div>
     </animated.div>

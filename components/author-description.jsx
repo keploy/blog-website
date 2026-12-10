@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { IoLogoLinkedin } from "react-icons/io"; // Import LinkedIn icon from react-icons/io
 import { sanitizeAuthorSlug } from "../utils/sanitizeAuthorSlug";
 import { AUTHOR_AVATAR_PLACEHOLDER } from "../lib/constants";
+import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 
 const AuthorDescription = ({ authorData, AuthorName, isPost }) => {
   const { basePath } = useRouter();
@@ -22,7 +23,7 @@ const AuthorDescription = ({ authorData, AuthorName, isPost }) => {
     useEffect(() => {
       // Create a temporary div element to parse the HTML content
       const tempDiv = document.createElement("div");
-      tempDiv.innerHTML = authorData;
+      tempDiv.innerHTML = sanitizePostEmbeds(authorData || "");
     
       // Extract elements
       const avatarImgElement = tempDiv.querySelector(".pp-author-boxes-avatar img");

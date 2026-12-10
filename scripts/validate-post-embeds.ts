@@ -19,6 +19,20 @@ import { sanitizePostEmbeds } from "../lib/sanitize-post-embeds";
 
 const HTML_NS = parse5Html.NS.HTML;
 const EMBED_TAG_NAMES = new Set(["iframe", "object", "embed"]);
+const RAW_EMBED_TAG_RE = /<\/?(?:iframe|object|embed)\b/i;
+const SKIP_SCAN_DIRS = new Set([
+  "node_modules",
+  ".next",
+  ".git",
+  "tests",
+  "scripts",
+  "playwright-report",
+  "test-results",
+  "out",
+  "coverage",
+  "public",
+]);
+const SOURCE_FILE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx"]);
 
 function parseDivFragment(markup: string, scriptingEnabled: boolean) {
   const divContext = defaultTreeAdapter.createElement("div", HTML_NS, []);
@@ -525,6 +539,302 @@ export function validateCspHeaders(
   return errors;
 }
 
+function getScriptKindForPath(filePath: string): ts.ScriptKind {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".tsx") return ts.ScriptKind.TSX;
+  if (ext === ".jsx") return ts.ScriptKind.JSX;
+  if (ext === ".js") return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+function getEnclosingJsxElement(
+  attr: ts.JsxAttribute,
+): ts.JsxOpeningElement | ts.JsxSelfClosingElement | null {
+  let cur: ts.Node | undefined = attr.parent;
+  while (cur) {
+    if (ts.isJsxOpeningElement(cur) || ts.isJsxSelfClosingElement(cur)) {
+      return cur;
+    }
+    cur = cur.parent;
+  }
+  return null;
+}
+
+function getJsxStringAttrValue(
+  el: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+  attrName: string,
+  sf: ts.SourceFile,
+): string | null {
+  for (const prop of el.attributes.properties) {
+    if (!ts.isJsxAttribute(prop) || prop.name.getText(sf) !== attrName) continue;
+    if (!prop.initializer) return null;
+    if (ts.isStringLiteral(prop.initializer)) return prop.initializer.text;
+    if (
+      ts.isJsxExpression(prop.initializer) &&
+      prop.initializer.expression &&
+      (ts.isStringLiteral(prop.initializer.expression) ||
+        ts.isNoSubstitutionTemplateLiteral(prop.initializer.expression))
+    ) {
+      return prop.initializer.expression.text;
+    }
+  }
+  return null;
+}
+
+function resolveStaticStringExpr(
+  expr: ts.Expression,
+  staticStringConsts: Map<string, string>,
+): string | null {
+  const inner = unwrapParens(expr);
+  if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) {
+    return inner.text;
+  }
+  if (ts.isIdentifier(inner) && staticStringConsts.has(inner.text)) {
+    return staticStringConsts.get(inner.text)!;
+  }
+  if (ts.isTemplateExpression(inner)) {
+    let out = inner.head.text;
+    for (const span of inner.templateSpans) {
+      const part = resolveStaticStringExpr(span.expression, staticStringConsts);
+      if (part === null) return null;
+      out += part + span.literal.text;
+    }
+    return out;
+  }
+  return null;
+}
+
+function isDetachedTextareaDecodeTarget(
+  target: ts.Expression,
+  enclosingFn: ts.Node | null,
+): boolean {
+  if (!ts.isIdentifier(target) || !enclosingFn) return false;
+  const varName = target.text;
+  let createdAsTextarea = false;
+
+  const scan = (node: ts.Node) => {
+    if (createdAsTextarea) return;
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === varName &&
+      node.initializer
+    ) {
+      const init = unwrapParens(node.initializer);
+      if (
+        ts.isCallExpression(init) &&
+        ts.isPropertyAccessExpression(init.expression) &&
+        ts.isIdentifier(init.expression.expression) &&
+        init.expression.expression.text === "document" &&
+        init.expression.name.text === "createElement" &&
+        init.arguments.length === 1 &&
+        ts.isStringLiteral(init.arguments[0]) &&
+        init.arguments[0].text.toLowerCase() === "textarea"
+      ) {
+        createdAsTextarea = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, scan);
+  };
+
+  scan(enclosingFn);
+  return createdAsTextarea;
+}
+
+export function validateSourceFileHtmlSinks(relPath: string, source: string): string[] {
+  const errors: string[] = [];
+  const sf = ts.createSourceFile(
+    relPath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    getScriptKindForPath(relPath),
+  );
+
+  let sanitizeLocalName: string | null = null;
+  let jsonLdLocalName: string | null = null;
+  const staticStringConsts = new Map<string, string>();
+
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const mod = stmt.moduleSpecifier.text;
+      const namedBindings = stmt.importClause?.namedBindings;
+      if (namedBindings && ts.isNamedImports(namedBindings)) {
+        for (const spec of namedBindings.elements) {
+          const importedName = spec.propertyName ? spec.propertyName.text : spec.name.text;
+          const localName = spec.name.text;
+          if (mod.includes("sanitize-post-embeds") && importedName === "sanitizePostEmbeds") {
+            sanitizeLocalName = localName;
+          } else if (mod.includes("utils/seo") && importedName === "safeJsonLdStringify") {
+            jsonLdLocalName = localName;
+          }
+        }
+      }
+    } else if (
+      ts.isVariableStatement(stmt) &&
+      (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0
+    ) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer) {
+          const init = unwrapParens(decl.initializer);
+          if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) {
+            staticStringConsts.set(decl.name.text, init.text);
+          }
+        }
+      }
+    }
+  }
+
+  const protectedNames = new Set<string>();
+  if (sanitizeLocalName) protectedNames.add(sanitizeLocalName);
+  if (jsonLdLocalName) protectedNames.add(jsonLdLocalName);
+
+  const checkShadowing = (name: ts.BindingName) => {
+    const ids: string[] = [];
+    collectBindingIdentifiers(name, ids);
+    for (const id of ids) {
+      if (protectedNames.has(id)) {
+        errors.push(`${relPath} locally shadows imported "${id}"`);
+      }
+    }
+  };
+
+  const visit = (node: ts.Node, enclosingFn: ts.Node | null) => {
+    if (ts.isImportDeclaration(node)) {
+      return;
+    }
+
+    const nextEnclosingFn = ts.isFunctionLike(node) ? node : enclosingFn;
+
+    if (ts.isVariableDeclaration(node)) {
+      checkShadowing(node.name);
+    } else if (ts.isParameter(node)) {
+      checkShadowing(node.name);
+    } else if (
+      (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+      node.name &&
+      protectedNames.has(node.name.text)
+    ) {
+      errors.push(`${relPath} locally shadows imported "${node.name.text}"`);
+    }
+
+    if (ts.isJsxAttribute(node) && node.name.getText(sf) === "dangerouslySetInnerHTML") {
+      const init = node.initializer;
+      if (!init || !ts.isJsxExpression(init) || !init.expression) {
+        errors.push(
+          `${relPath} has dangerouslySetInnerHTML without an inline {{ __html: ... }} object literal`,
+        );
+      } else {
+        const expr = unwrapParens(init.expression);
+        if (!ts.isObjectLiteralExpression(expr) || expr.properties.length !== 1) {
+          errors.push(
+            `${relPath} has indirect or non-literal dangerouslySetInnerHTML expression`,
+          );
+        } else {
+          const prop = expr.properties[0];
+          if (!ts.isPropertyAssignment(prop) || getPropertyNameText(prop.name) !== "__html") {
+            errors.push(
+              `${relPath} dangerouslySetInnerHTML object must assign a single __html property`,
+            );
+          } else {
+            const htmlExpr = prop.initializer;
+            const jsxEl = getEnclosingJsxElement(node);
+            const tagName = jsxEl ? jsxEl.tagName.getText(sf) : "";
+            const isDirectSanitize =
+              sanitizeLocalName !== null && isCallToIdentifier(htmlExpr, sanitizeLocalName);
+
+            if (
+              tagName === "script" &&
+              jsxEl &&
+              getJsxStringAttrValue(jsxEl, "type", sf)?.toLowerCase() ===
+                "application/ld+json"
+            ) {
+              if (!jsonLdLocalName || !isCallToIdentifier(htmlExpr, jsonLdLocalName)) {
+                errors.push(
+                  `${relPath} JSON-LD <script> dangerouslySetInnerHTML must directly call safeJsonLdStringify(...)`,
+                );
+              }
+            } else if (tagName === "Script" || tagName === "noscript") {
+              if (!isDirectSanitize) {
+                const staticText = resolveStaticStringExpr(htmlExpr, staticStringConsts);
+                if (staticText === null) {
+                  errors.push(
+                    `${relPath} <${tagName}> dangerouslySetInnerHTML "${htmlExpr.getText(sf)}" must be a static literal or wrapped in sanitizePostEmbeds(...)`,
+                  );
+                } else if (RAW_EMBED_TAG_RE.test(staticText)) {
+                  errors.push(
+                    `${relPath} <${tagName}> dangerouslySetInnerHTML static literal must not contain raw embed tags`,
+                  );
+                }
+              }
+            } else if (!isDirectSanitize) {
+              errors.push(
+                `${relPath} dangerouslySetInnerHTML expression "${htmlExpr.getText(sf)}" must directly wrap its HTML string in sanitizePostEmbeds(...)`,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    if (
+      ts.isBinaryExpression(node) &&
+      isAssignmentOperatorKind(node.operatorToken.kind) &&
+      ts.isPropertyAccessExpression(node.left) &&
+      node.left.name.text === "innerHTML"
+    ) {
+      const rhs = node.right;
+      const isDirectSanitize =
+        sanitizeLocalName !== null && isCallToIdentifier(rhs, sanitizeLocalName);
+      if (!isDirectSanitize && !isDetachedTextareaDecodeTarget(node.left.expression, enclosingFn)) {
+        errors.push(
+          `${relPath} innerHTML assignment "${node.getText(sf)}" must directly wrap its HTML string in sanitizePostEmbeds(...)`,
+        );
+      }
+    }
+
+    ts.forEachChild(node, (child) => visit(child, nextEnclosingFn));
+  };
+
+  visit(sf, null);
+  return errors;
+}
+
+export function validateRepoHtmlSinks(repoRoot: string): string[] {
+  const errors: string[] = [];
+  const files: string[] = [];
+
+  const walkDir = (dir: string) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+        walkDir(path.join(dir, entry.name));
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (SOURCE_FILE_EXTS.has(ext)) {
+          files.push(path.join(dir, entry.name));
+        }
+      }
+    }
+  };
+
+  walkDir(repoRoot);
+  files.sort();
+
+  for (const absPath of files) {
+    const relPath = path.relative(repoRoot, absPath).split(path.sep).join("/");
+    const source = fs.readFileSync(absPath, "utf8");
+    if (!source.includes("dangerouslySetInnerHTML") && !source.includes("innerHTML")) {
+      continue;
+    }
+    errors.push(...validateSourceFileHtmlSinks(relPath, source));
+  }
+
+  return errors;
+}
+
 function fragmentContainsHtmlEmbed(html: string, scriptingEnabled: boolean): boolean {
   const frag = parseDivFragment(html, scriptingEnabled);
   let found = false;
@@ -547,10 +857,17 @@ function fragmentContainsHtmlEmbed(html: string, scriptingEnabled: boolean): boo
 
 export function runEmbedSmokeChecks(): string[] {
   const errors: string[] = [];
-  const deepMxssChain =
-    '<iframe src="https://example.org/layer"></iframe><form><math><mtext></form><form><mglyph><style></math>'.repeat(
-      14,
-    ) + '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+  const mxssLayer =
+    '<iframe src="https://example.org/layer"></iframe><form><math><mtext></form><form><mglyph><style></math>';
+  const deepMxssIframeChain =
+    mxssLayer.repeat(14) +
+    '<iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>';
+  const deepMxssObjectChain =
+    mxssLayer.repeat(14) +
+    '<object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></object>';
+  const deepMxssEmbedChain =
+    mxssLayer.repeat(14) +
+    '<embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html">';
 
   const samples = [
     '<p>Intro</p><iframe width="560" height="315" src="https://www.youtube.com/embed/PUgwmeYPKR4" frameborder="0" allowfullscreen></iframe>',
@@ -574,6 +891,29 @@ export function runEmbedSmokeChecks(): string[] {
     '<col><object data="https://www.youtube.com/embed/PUgwmeYPKR4"></object>',
     '<col><embed src="https://www.youtube.com/embed/PUgwmeYPKR4">',
     '<noscript><col><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe></noscript>',
+    '<select><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></select>',
+    '<select><option>x<iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></option></select>',
+    '<select><div><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></div></select>',
+    '<table><tr><td><select><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></select></td></tr></table>',
+    '<table><select><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></select></table>',
+    '<select><button><selectedcontent></selectedcontent></button><option selected>v<iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></option></select>',
+    '<select><object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></object></select>',
+    '<select><embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></select>',
+    '<p><textarea></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></textarea></p>',
+    '<p><xmp></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></xmp></p>',
+    '<p><noembed></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></noembed></p>',
+    '<p><noframes></p><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></noframes></p>',
+    '<textarea></div><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></textarea>',
+    '<p><textarea></p><object data="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></object></textarea></p>',
+    '<p><textarea></p><embed src="https://www.youtube.com/embed/PUgwmeYPKR4" type="text/html"></textarea></p>',
+    '<xmp>&lt;/xmp&gt;&lt;iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"&gt;&lt;/iframe&gt;</xmp>',
+    '<noembed>&lt;/noembed&gt;&lt;iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"&gt;&lt;/iframe&gt;</noembed>',
+    '<noframes>&lt;/noframes&gt;&lt;iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"&gt;&lt;/iframe&gt;</noframes>',
+    '<p>a</p><textarea><pre></textarea><!--</pre><!-- </textarea><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> --><p>b</p>',
+    '<p>a</p><style><pre></style><!--</pre><!-- </style><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> --><p>b</p>',
+    '<p>a</p><title><pre></title><!--</pre><!-- </title><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> --><p>b</p>',
+    '<p>a</p><noscript><pre></noscript><!--</pre><!-- </noscript><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe> --><p>b</p>',
+    '<p>a</p><!--<pre>--></pre><textarea>--><iframe src="https://www.youtube-nocookie.com/embed/PUgwmeYPKR4"></iframe></textarea><p>b</p>',
     '<!--><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<!---><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<!-- wp:html --!><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- /wp:html -->',
@@ -598,11 +938,16 @@ export function runEmbedSmokeChecks(): string[] {
     '<noscript><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><p title="&lt;/noscript&gt;&lt;iframe src=\'https://www.youtube.com/embed/PUgwmeYPKR4\'&gt;&lt;/iframe&gt;"></p></noscript>',
     '<noscript><a title="</noscript><!--"></a><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe><!-- -->',
     '<iframe src="https://example.org/a"></iframe><form><math><mtext></form><form><mglyph><style></math><iframe src="https://www.youtube.com/embed/PUgwmeYPKR4"></iframe>',
-    deepMxssChain,
+    deepMxssIframeChain,
+    deepMxssObjectChain,
+    deepMxssEmbedChain,
   ];
 
   for (const sample of samples) {
     const out = sanitizePostEmbeds(sample);
+    if (RAW_EMBED_TAG_RE.test(out)) {
+      errors.push(`sanitizePostEmbeds violated raw-embed-tag output invariant for sample: ${sample.slice(0, 120)}`);
+    }
     if (
       fragmentContainsHtmlEmbed(out, true) ||
       fragmentContainsHtmlEmbed(out, false)
@@ -636,6 +981,7 @@ function main() {
 
   const errors = [
     ...validatePostBodyEmbedWiring(postBodySource),
+    ...validateRepoHtmlSinks(repoRoot),
     ...validatePlaywrightWorkflowWiring(workflowSource),
     ...validateCspHeaders(nextConfigSource, vercelJsonSource),
     ...runEmbedSmokeChecks(),
@@ -649,7 +995,7 @@ function main() {
   }
 
   console.log(
-    "ok  components/post-body.tsx sanitizes every dangerouslySetInnerHTML sink via sanitizePostEmbeds, CSP blocks plugins/youtube.com frames, and CI runs validate:embeds.",
+    "ok  all repo HTML sinks sanitize via sanitizePostEmbeds, output invariant holds, CSP blocks plugins/youtube.com frames, and CI runs validate:embeds.",
   );
 }
 
