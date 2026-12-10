@@ -176,8 +176,8 @@ The floating navbar is a mega-menu with multi-column dropdowns. The Technology a
 | **Code Editor** | CodeMirror + Dracula theme | `post-body.tsx` (syntax-highlighted code blocks), `json-diff-viewer.tsx` (interactive JSON comparison) |
 | **JSON Diffing** | json-diff-kit | `json-diff-viewer.tsx` |
 | **Lottie Animations** | @lottiefiles/react-lottie-player | `PageLoader.tsx` (loading animation) |
-| **UI Primitives** | Radix UI | `ui/accordion.tsx`, `ui/sheet.tsx`, `ui/navigation-menu.tsx` |
-| **Icons** | Lucide React | `config/nav.ts`, navbar components |
+| **UI Primitives** | Radix UI | `ui/sheet.tsx`, `ui/button.tsx` |
+| **Icons** | Lucide React | `FloatingNavbarClient.tsx`, `Announcements.tsx`, `ContentModalLayer.tsx`, `ui/sheet.tsx` |
 | **Icons** | React Icons | `post-body.tsx`, `more-stories.tsx`, `NotFoundPage.tsx`, `tagIcons.ts` |
 | **Date Formatting** | date-fns | `date.tsx` |
 | **SEO** | JSON-LD Structured Data | `lib/structured-data.ts` (Organization, WebSite, BlogPosting, TechArticle, BreadcrumbList schemas) |
@@ -194,22 +194,15 @@ The floating navbar is a mega-menu with multi-column dropdowns. The Technology a
 blog-website/
 ├── pages/                  # Next.js page routes (see Site Map above)
 │   └── api/                # API routes
-├── components/             # 60 React components
+├── components/             # 59 React components
 │   ├── navbar/             # Floating navbar with mega-menu dropdowns
 │   │   ├── FloatingNavbar.tsx       # Navbar wrapper
 │   │   ├── FloatingNavbarClient.tsx # Client-side navbar logic
-│   │   ├── main-nav.tsx             # Desktop mega-menu (Products/Solutions/Developers/Resources — not currently wired into the blog)
-│   │   ├── mobile-nav.tsx           # Mobile navigation drawer (not currently used — mobile menu is built into FloatingNavbarClient.tsx)
 │   │   ├── github-stars.tsx         # Live GitHub star counter
-│   │   ├── vscode-number.tsx        # VS Code installs counter
-│   │   ├── nav-card.tsx             # Navbar dropdown card (not currently used — only referenced by main-nav.tsx)
-│   │   └── icons.tsx                # SVG icon components
+│   │   └── vscode-number.tsx        # VS Code installs counter
 │   ├── ui/                 # UI Components
-│   │   ├── accordion.tsx
 │   │   ├── button.tsx
-│   │   ├── card.tsx
 │   │   ├── collapsible.tsx
-│   │   ├── navigation-menu.tsx
 │   │   └── sheet.tsx
 │   ├── layout.tsx          # Root layout: meta, footer, analytics, scroll-to-top
 │   ├── post-body.tsx       # Blog post content renderer with code blocks
@@ -228,7 +221,11 @@ blog-website/
 │   ├── constants.ts        # Site-wide constants (OG image URL, etc.)
 │   └── utils/utils.ts      # Shared utility helpers (cn, classname merging)
 ├── config/
-│   ├── nav.ts              # Mega-menu configuration for the main keploy.io website navbar (Products, Solutions, Developers, Resources)
+│   ├── blog-redirects.js   # Permanent blog redirects, shared by next.config.js and the post link normalizer
+│   ├── content-modals.ts   # Content modal definitions and CTAs
+│   ├── gated-reports.ts    # Gated report placements inside posts
+│   ├── inline-promos.ts    # Inline promo card placements inside posts
+│   ├── keyword-tooltips.ts # Keyword tooltip content
 │   └── redirect.ts         # URL redirect mappings
 ├── hooks/                  # Custom React hooks
 │   ├── useGithubStars.tsx  # Fetches live GitHub star count
