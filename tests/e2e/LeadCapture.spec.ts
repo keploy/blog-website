@@ -85,6 +85,7 @@ test.describe('Newsletter lead capture (blog-mql + reCAPTCHA)', () => {
     expect(lead.assetType).toBe('newsletter');
     expect(lead.recaptchaToken).toBe('e2e-stub-token');
     expect(String(lead.page)).toContain('/blog/');
+    expect(lead.dnss).toBeUndefined();
 
     // The Google Chat notification fires alongside the blog-mql lead, carrying
     // the same submitter details.
@@ -150,5 +151,34 @@ test.describe('Newsletter lead capture (blog-mql + reCAPTCHA)', () => {
       .poll(() => leadRequests.length, { timeout: 10000, message: 'lead POST should fire even when notify fails' })
       .toBeGreaterThan(0);
     expect(leadRequests[0].email).toBe('notify-down@keploy.io');
+  });
+
+  test('submitting the newsletter form includes dnss: true when the Do Not Sell or Share cookie is set', async ({ page }) => {
+    const host = new URL(page.url()).hostname;
+    await page.context().addCookies([
+      {
+        name: 'keploy_do_not_sell_share',
+        value: '1',
+        domain: host,
+        path: '/',
+      },
+    ]);
+    expect(await page.evaluate(() => document.cookie)).toContain('keploy_do_not_sell_share=1');
+
+    const form = page.locator('form', { has: page.getByPlaceholder('Full Name') }).first();
+    await form.scrollIntoViewIfNeeded();
+    await expect(form).toBeVisible({ timeout: 15000 });
+
+    await form.getByPlaceholder('Full Name').fill('Opted Out');
+    await form.getByPlaceholder('Email').fill('optedout@keploy.io');
+    await form.getByPlaceholder('Company Name').fill('Keploy');
+    await form.locator('button[type="submit"]').click();
+
+    await expect
+      .poll(() => leadRequests.length, { timeout: 10000, message: 'lead POST should fire under DNSS opt-out' })
+      .toBeGreaterThan(0);
+
+    expect(leadRequests[0].email).toBe('optedout@keploy.io');
+    expect(leadRequests[0].dnss).toBe(true);
   });
 });

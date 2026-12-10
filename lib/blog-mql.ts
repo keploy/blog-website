@@ -1,3 +1,5 @@
+import { isDoNotSellOrShareEnabled } from './cookie-consent';
+
 export interface BlogLead {
   email: string;
   name?: string;
@@ -40,11 +42,17 @@ export function sendBlogLead(lead: BlogLead): void {
     }
     return;
   }
-  const payload: Record<string, string> = {};
+  const payload: Record<string, string | boolean> = {};
   for (const [field, value] of Object.entries(lead)) {
     if (value === undefined) continue;
     const cap = FIELD_CAPS[field as keyof BlogLead];
     payload[field] = cap ? String(value).slice(0, cap) : String(value);
+  }
+  // Cross-origin requests omit first-party cookies, so forward the Do Not Sell
+  // or Share opt-out state explicitly in the JSON payload.
+  const dnss = typeof document !== 'undefined' && isDoNotSellOrShareEnabled();
+  if (dnss) {
+    payload.dnss = true;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);

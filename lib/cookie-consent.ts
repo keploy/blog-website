@@ -1,11 +1,13 @@
 export const CONSENT_STORAGE_KEY = "cookieConsent";
 export const CONSENT_MODE_COOKIE = "keploy_consent_mode";
+export const DO_NOT_SELL_SHARE_COOKIE = "keploy_do_not_sell_share";
 export const UPSTREAM_CONSENT_MODE_HEADER = "x-keploy-upstream-consent-mode";
 export const CONSENT_CHANGE_EVENT = "keploy:cookie-consent-changed";
 export const OPEN_COOKIE_PREFERENCES_EVENT = "keploy:open-cookie-preferences";
 export const CONSENT_SCHEMA_VERSION = 1 as const;
 export const CONSENT_TTL_DAYS = 365;
 export const CONSENT_TTL_MS = CONSENT_TTL_DAYS * 24 * 60 * 60 * 1000;
+export const DO_NOT_SELL_SHARE_MAX_AGE_SECONDS = 31536000;
 export const REGION_UNKNOWN = "unknown";
 
 export type ConsentMode = "opt_in" | "opt_out";
@@ -132,8 +134,12 @@ export function parseConsentModeCookie(cookieHeader: string | null | undefined):
     if (idx < 0) continue;
     const key = part.slice(0, idx).trim();
     if (key !== CONSENT_MODE_COOKIE) continue;
-    const val = decodeURIComponent(part.slice(idx + 1).trim());
-    return val === "opt_out" ? "opt_out" : "opt_in";
+    try {
+      const val = decodeURIComponent(part.slice(idx + 1).trim());
+      return val === "opt_out" ? "opt_out" : "opt_in";
+    } catch {
+      return "opt_in";
+    }
   }
   return "opt_in";
 }
@@ -206,15 +212,20 @@ export function hasRevokedAnyCategory(
 
 export function saveConsentPreferences(
   choices: OptionalConsentChoices,
-  storage?: Pick<Storage, "setItem"> | null
+  storage?: Pick<Storage, "setItem"> | null,
+  updatedAt?: string
 ): CookieConsentPreferences {
+  const timestamp =
+    typeof updatedAt === "string" && updatedAt.trim() !== ""
+      ? updatedAt
+      : new Date().toISOString();
   const prefs: CookieConsentPreferences = {
     version: CONSENT_SCHEMA_VERSION,
     necessary: true,
     analytics: Boolean(choices.analytics),
     marketing: Boolean(choices.marketing),
     functional: Boolean(choices.functional),
-    updatedAt: new Date().toISOString(),
+    updatedAt: timestamp,
   };
 
   try {
@@ -233,30 +244,296 @@ export function saveConsentPreferences(
   return prefs;
 }
 
+/**
+ * Returns true when the browser advertises Global Privacy Control
+ * (`navigator.globalPrivacyControl === true`), signalling an opt-out of
+ * sale or sharing for cross-context behavioral advertising.
+ *
+ * Fails closed (returns true) if reading `globalPrivacyControl` throws.
+ */
+export function isGlobalPrivacyControlEnabled(
+  nav?: { globalPrivacyControl?: unknown } | null
+): boolean {
+  try {
+    const target =
+      nav !== undefined
+        ? nav
+        : typeof navigator !== "undefined"
+          ? (navigator as Navigator & { globalPrivacyControl?: unknown })
+          : null;
+    return target?.globalPrivacyControl === true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Returns true when a hostname is keploy.io or any subdomain of keploy.io so
+ * shared privacy cookies can be scoped to `.keploy.io`.
+ */
+export function isKeployDomainHost(hostname: string | null | undefined): boolean {
+  if (typeof hostname !== "string") return false;
+  const host = hostname.trim().toLowerCase().split(":")[0];
+  return host === "keploy.io" || host.endsWith(".keploy.io");
+}
+
+/**
+ * Parses `keploy_do_not_sell_share` from a cookie string. Scans ALL entries
+ * so duplicate host-only and `.keploy.io` cookies fail closed: if any matching
+ * entry equals `"1"`, returns true.
+ */
+export function parseDoNotSellOrShareCookie(cookieHeader: string | null | undefined): boolean {
+  if (typeof cookieHeader !== "string" || cookieHeader.trim() === "") {
+    return false;
+  }
+  const parts = cookieHeader.split(";");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== DO_NOT_SELL_SHARE_COOKIE) continue;
+    try {
+      const val = decodeURIComponent(part.slice(idx + 1).trim()).trim();
+      if (val === "1") return true;
+    } catch {
+      // Ignore malformed entry and continue scanning remaining entries
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true when the first-party CPRA Do Not Sell or Share opt-out cookie
+ * (`keploy_do_not_sell_share=1`) is set. Fails closed (returns true) if reading
+ * `document.cookie` throws.
+ */
+export function isDoNotSellOrShareEnabled(cookieHeader?: string | null): boolean {
+  try {
+    if (cookieHeader !== undefined) {
+      return parseDoNotSellOrShareCookie(cookieHeader);
+    }
+    if (typeof document === "undefined") return false;
+    return parseDoNotSellOrShareCookie(document.cookie);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Builds a `document.cookie` string for setting or clearing the shared
+ * `keploy_do_not_sell_share` opt-out cookie.
+ */
+export function buildDoNotSellOrShareCookieString(
+  enabled: boolean,
+  options?: { hostname?: string; protocol?: string; includeDomain?: boolean }
+): string {
+  const parts = enabled
+    ? [
+        `${DO_NOT_SELL_SHARE_COOKIE}=1`,
+        "Path=/",
+        `Max-Age=${DO_NOT_SELL_SHARE_MAX_AGE_SECONDS}`,
+        "SameSite=Lax",
+      ]
+    : [
+        `${DO_NOT_SELL_SHARE_COOKIE}=`,
+        "Path=/",
+        "Max-Age=0",
+        "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        "SameSite=Lax",
+      ];
+  const hostname =
+    options?.hostname !== undefined
+      ? options.hostname
+      : typeof window !== "undefined"
+        ? window.location.hostname
+        : "";
+  const protocol =
+    options?.protocol !== undefined
+      ? options.protocol
+      : typeof window !== "undefined"
+        ? window.location.protocol
+        : "";
+  const useDomain =
+    options?.includeDomain !== undefined ? options.includeDomain : isKeployDomainHost(hostname);
+  if (useDomain && isKeployDomainHost(hostname)) {
+    parts.push("Domain=.keploy.io");
+  }
+  if (protocol.toLowerCase() === "https:") {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+/**
+ * Returns the cookie strings needed to clear both host-only and `.keploy.io`
+ * `keploy_do_not_sell_share` cookies on explicit marketing opt-in.
+ */
+export function buildDoNotSellOrShareClearCookieStrings(options?: {
+  hostname?: string;
+  protocol?: string;
+}): string[] {
+  const hostname =
+    options?.hostname !== undefined
+      ? options.hostname
+      : typeof window !== "undefined"
+        ? window.location.hostname
+        : "";
+  const protocol =
+    options?.protocol !== undefined
+      ? options.protocol
+      : typeof window !== "undefined"
+        ? window.location.protocol
+        : "";
+  const strings = [
+    buildDoNotSellOrShareCookieString(false, {
+      hostname,
+      protocol,
+      includeDomain: false,
+    }),
+  ];
+  if (isKeployDomainHost(hostname)) {
+    strings.push(
+      buildDoNotSellOrShareCookieString(false, {
+        hostname,
+        protocol,
+        includeDomain: true,
+      })
+    );
+  }
+  return strings;
+}
+
+/**
+ * Returns true when the initial cookie banner should be displayed.
+ * Suppresses the banner when preferences are already stored, or when the
+ * visitor has opted out via `keploy_do_not_sell_share=1` in an opt-out
+ * region so the site does not re-solicit sharing right after an opt-out.
+ */
+export function shouldShowCookieBanner(
+  mode: ConsentMode,
+  stored: CookieConsentPreferences | null,
+  doNotSellOrShare: boolean = isDoNotSellOrShareEnabled()
+): boolean {
+  if (stored !== null) return false;
+  if (mode === "opt_out" && Boolean(doNotSellOrShare)) return false;
+  return true;
+}
+
+/**
+ * Returns true only when a deliberate marketing opt-in from the preferences
+ * modal should clear the `keploy_do_not_sell_share` cookie: caller explicitly
+ * allows clearing (preferences modal only, never the site-shown banner),
+ * marketing is being enabled, and Global Privacy Control is not active.
+ */
+export function shouldClearDoNotSellOrShareOnOptIn(
+  nextMarketing: boolean,
+  gpcActive: boolean,
+  allowClearDoNotSell: boolean = false
+): boolean {
+  return Boolean(allowClearDoNotSell) && Boolean(nextMarketing) && !Boolean(gpcActive);
+}
+
+/**
+ * Sets or clears the shared `keploy_do_not_sell_share` cookie and notifies
+ * consent listeners. Clearing expires both host-only and `.keploy.io` scopes.
+ */
+export function setDoNotSellOrShareOptOut(
+  enabled: boolean,
+  options?: { hostname?: string; protocol?: string }
+): void {
+  if (typeof document !== "undefined") {
+    try {
+      if (enabled) {
+        document.cookie = buildDoNotSellOrShareCookieString(true, options);
+      } else {
+        const clears = buildDoNotSellOrShareClearCookieStrings(options);
+        for (let i = 0; i < clears.length; i++) {
+          document.cookie = clears[i];
+        }
+      }
+    } catch {
+      // Ignore cookie write errors in restricted browsing contexts
+    }
+  }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(CONSENT_CHANGE_EVENT));
+  }
+}
+
+/**
+ * Records a CPRA Do Not Sell or Share opt-out without fabricating consent for
+ * unrelated categories. Sets `keploy_do_not_sell_share=1`; if a stored
+ * `cookieConsent` record already exists, preserves its `analytics` and
+ * `functional` choices and sets `marketing: false`. If no stored record
+ * exists, leaves `localStorage.cookieConsent` untouched so an opt-out click
+ * never manufactures stored `analytics: true` or `functional: true` consent.
+ */
+export function optOutOfSaleOrSharing(
+  storage?: Pick<Storage, "getItem" | "setItem"> | null
+): { prefs: CookieConsentPreferences | null; hadMarketingActive: boolean } {
+  const stored = readStoredConsent(storage);
+  const mode = getClientConsentMode();
+  const hadMarketingActive = isCategoryAllowed("marketing", { mode, stored });
+
+  setDoNotSellOrShareOptOut(true);
+
+  if (stored !== null) {
+    const prefs = saveConsentPreferences(
+      {
+        analytics: stored.analytics,
+        marketing: false,
+        functional: stored.functional,
+      },
+      storage,
+      stored.updatedAt
+    );
+    return { prefs, hadMarketingActive };
+  }
+
+  return { prefs: null, hadMarketingActive };
+}
+
 export function getDefaultModalChoices(
   mode: ConsentMode,
-  stored: CookieConsentPreferences | null
+  stored: CookieConsentPreferences | null,
+  gpc: boolean = isGlobalPrivacyControlEnabled(),
+  doNotSellOrShare: boolean = isDoNotSellOrShareEnabled()
 ): OptionalConsentChoices {
+  const marketingOptedOut = Boolean(gpc) || Boolean(doNotSellOrShare);
   if (stored) {
     return {
       analytics: stored.analytics,
-      marketing: stored.marketing,
+      marketing: marketingOptedOut ? false : stored.marketing,
       functional: stored.functional,
     };
   }
   const activeByDefault = mode === "opt_out";
   return {
     analytics: activeByDefault,
-    marketing: activeByDefault,
+    marketing: marketingOptedOut ? false : activeByDefault,
     functional: activeByDefault,
   };
 }
 
 export function isCategoryAllowed(
   category: ConsentCategory,
-  options?: { mode?: ConsentMode; stored?: CookieConsentPreferences | null }
+  options?: {
+    mode?: ConsentMode;
+    stored?: CookieConsentPreferences | null;
+    gpc?: boolean;
+    doNotSellOrShare?: boolean;
+  }
 ): boolean {
   if (category === "necessary") return true;
+  const gpc = options && "gpc" in options ? Boolean(options.gpc) : isGlobalPrivacyControlEnabled();
+  const dnss =
+    options && "doNotSellOrShare" in options
+      ? Boolean(options.doNotSellOrShare)
+      : isDoNotSellOrShareEnabled();
+  if (category === "marketing" && (gpc || dnss)) {
+    return false;
+  }
   const mode = options?.mode ?? getClientConsentMode();
   const stored = options && "stored" in options ? options.stored ?? null : readStoredConsent();
   if (stored !== null) {

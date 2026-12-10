@@ -4,9 +4,15 @@ import {
   getDefaultModalChoices,
   hasRevokedAnyCategory,
   isCategoryAllowed,
+  isDoNotSellOrShareEnabled,
+  isGlobalPrivacyControlEnabled,
   OPEN_COOKIE_PREFERENCES_EVENT,
   readStoredConsent,
   saveConsentPreferences,
+  setDoNotSellOrShareOptOut,
+  shouldClearDoNotSellOrShareOnOptIn,
+  shouldShowCookieBanner,
+  subscribeConsentChange,
   type ConsentCategory,
   type ConsentMode,
   type OptionalConsentCategory,
@@ -76,6 +82,10 @@ export default function CookieBanner() {
   const [showBanner, setShowBanner] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
   const [consentMode, setConsentMode] = useState<ConsentMode>("opt_in");
+  const [dnssActive, setDnssActive] = useState(false);
+  const [modalOpenedWithDnss, setModalOpenedWithDnss] = useState(false);
+  const [initialModalMarketing, setInitialModalMarketing] = useState(false);
+  const [marketingToggledByUser, setMarketingToggledByUser] = useState(false);
   const [choices, setChoices] = useState<OptionalConsentChoices>({
     analytics: false,
     marketing: false,
@@ -84,19 +94,44 @@ export default function CookieBanner() {
 
   useEffect(() => {
     const mode = getClientConsentMode();
+    const initialDnss = isDoNotSellOrShareEnabled();
     setConsentMode(mode);
+    setDnssActive(initialDnss);
     const stored = readStoredConsent();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (!stored) {
+    if (shouldShowCookieBanner(mode, stored, initialDnss)) {
       timer = setTimeout(() => {
-        setShowBanner(true);
+        const latestDnss = isDoNotSellOrShareEnabled();
+        setDnssActive(latestDnss);
+        if (shouldShowCookieBanner(getClientConsentMode(), readStoredConsent(), latestDnss)) {
+          setShowBanner(true);
+        }
       }, 0);
     }
 
+    const unsubscribeConsent = subscribeConsentChange(() => {
+      const latestDnss = isDoNotSellOrShareEnabled();
+      setDnssActive(latestDnss);
+      if (!shouldShowCookieBanner(getClientConsentMode(), readStoredConsent(), latestDnss)) {
+        setShowBanner(false);
+      }
+    });
+
     const onOpenPreferences = () => {
       const currentMode = getClientConsentMode();
+      const currentDnss = isDoNotSellOrShareEnabled();
+      const defaultChoices = getDefaultModalChoices(
+        currentMode,
+        readStoredConsent(),
+        isGlobalPrivacyControlEnabled(),
+        currentDnss
+      );
       setConsentMode(currentMode);
-      setChoices(getDefaultModalChoices(currentMode, readStoredConsent()));
+      setDnssActive(currentDnss);
+      setChoices(defaultChoices);
+      setModalOpenedWithDnss(currentDnss);
+      setInitialModalMarketing(defaultChoices.marketing);
+      setMarketingToggledByUser(false);
       setShowBanner(false);
       setShowPreferences(true);
     };
@@ -104,6 +139,7 @@ export default function CookieBanner() {
 
     return () => {
       if (timer !== undefined) clearTimeout(timer);
+      unsubscribeConsent();
       window.removeEventListener(OPEN_COOKIE_PREFERENCES_EVENT, onOpenPreferences);
     };
   }, []);
@@ -113,7 +149,9 @@ export default function CookieBanner() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowPreferences(false);
-        if (!readStoredConsent()) {
+        const currentDnss = isDoNotSellOrShareEnabled();
+        setDnssActive(currentDnss);
+        if (shouldShowCookieBanner(getClientConsentMode(), readStoredConsent(), currentDnss)) {
           setShowBanner(true);
         }
       }
@@ -122,44 +160,114 @@ export default function CookieBanner() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showPreferences]);
 
-  const commitChoices = (next: OptionalConsentChoices) => {
+  const commitChoices = (
+    next: OptionalConsentChoices,
+    options?: { allowClearDoNotSell?: boolean }
+  ) => {
     const previousAllowed: OptionalConsentChoices = {
       analytics: isCategoryAllowed("analytics"),
       marketing: isCategoryAllowed("marketing"),
       functional: isCategoryAllowed("functional"),
     };
-    saveConsentPreferences(next);
+    const gpcActive = isGlobalPrivacyControlEnabled();
+    const allowClear = Boolean(options?.allowClearDoNotSell);
+    const willClearDnss = shouldClearDoNotSellOrShareOnOptIn(
+      next.marketing,
+      gpcActive,
+      allowClear
+    );
+    if (willClearDnss) {
+      setDoNotSellOrShareOptOut(false);
+    }
+    const dnssStillActive = !willClearDnss && isDoNotSellOrShareEnabled();
+    const persistedChoices: OptionalConsentChoices = {
+      analytics: next.analytics,
+      marketing: dnssStillActive ? false : next.marketing,
+      functional: next.functional,
+    };
+    saveConsentPreferences(persistedChoices);
+    const effectiveNext: OptionalConsentChoices = {
+      analytics: persistedChoices.analytics,
+      marketing: gpcActive || dnssStillActive ? false : persistedChoices.marketing,
+      functional: persistedChoices.functional,
+    };
+    setDnssActive(dnssStillActive);
     setShowBanner(false);
     setShowPreferences(false);
-    if (hasRevokedAnyCategory(previousAllowed, next) && typeof window !== "undefined") {
+    if (hasRevokedAnyCategory(previousAllowed, effectiveNext) && typeof window !== "undefined") {
       window.location.reload();
     }
   };
 
-  const handleAcceptAll = () => {
-    commitChoices({ analytics: true, marketing: true, functional: true });
+  const handleBannerAcceptAll = () => {
+    // Banner Accept All never clears keploy_do_not_sell_share; only a deliberate
+    // preferences modal action can opt back into marketing.
+    commitChoices(
+      { analytics: true, marketing: true, functional: true },
+      { allowClearDoNotSell: false }
+    );
+  };
+
+  const handleModalAcceptAll = () => {
+    commitChoices(
+      { analytics: true, marketing: true, functional: true },
+      { allowClearDoNotSell: true }
+    );
   };
 
   const handleRejectAll = () => {
-    commitChoices({ analytics: false, marketing: false, functional: false });
+    commitChoices(
+      { analytics: false, marketing: false, functional: false },
+      { allowClearDoNotSell: false }
+    );
+  };
+
+  const handleSavePreferences = () => {
+    const currentDnss = isDoNotSellOrShareEnabled();
+    if (currentDnss && !modalOpenedWithDnss) {
+      commitChoices(
+        { ...choices, marketing: false },
+        { allowClearDoNotSell: false }
+      );
+      return;
+    }
+    const explicitMarketingOptIn =
+      choices.marketing && (!initialModalMarketing || marketingToggledByUser);
+    commitChoices(choices, { allowClearDoNotSell: explicitMarketingOptIn });
   };
 
   const handleCustomize = () => {
     const currentMode = getClientConsentMode();
+    const currentDnss = isDoNotSellOrShareEnabled();
+    const defaultChoices = getDefaultModalChoices(
+      currentMode,
+      readStoredConsent(),
+      isGlobalPrivacyControlEnabled(),
+      currentDnss
+    );
     setConsentMode(currentMode);
-    setChoices(getDefaultModalChoices(currentMode, readStoredConsent()));
+    setDnssActive(currentDnss);
+    setChoices(defaultChoices);
+    setModalOpenedWithDnss(currentDnss);
+    setInitialModalMarketing(defaultChoices.marketing);
+    setMarketingToggledByUser(false);
     setShowBanner(false);
     setShowPreferences(true);
   };
 
   const handleClose = () => {
     setShowPreferences(false);
-    if (!readStoredConsent()) {
+    const currentDnss = isDoNotSellOrShareEnabled();
+    setDnssActive(currentDnss);
+    if (shouldShowCookieBanner(getClientConsentMode(), readStoredConsent(), currentDnss)) {
       setShowBanner(true);
     }
   };
 
   const handleToggle = (category: OptionalConsentCategory) => {
+    if (category === "marketing") {
+      setMarketingToggledByUser(true);
+    }
     setChoices((prev) => ({ ...prev, [category]: !prev[category] }));
   };
 
@@ -195,6 +303,14 @@ export default function CookieBanner() {
                   Privacy Policy
                 </a>
               </p>
+              {dnssActive && (
+                <p
+                  data-testid="cookie-banner-dnss-note"
+                  className="text-gray-700 text-xs mt-1.5 font-normal"
+                >
+                  Your Do Not Sell or Share preference stays active; change it in Cookie settings.
+                </p>
+              )}
             </div>
             <div className="flex flex-col w-full sm:w-auto sm:flex-row gap-2 shrink-0">
               <button
@@ -213,7 +329,7 @@ export default function CookieBanner() {
               </button>
               <button
                 type="button"
-                onClick={handleAcceptAll}
+                onClick={handleBannerAcceptAll}
                 className="px-4 py-2 text-sm font-medium rounded-md bg-orange-600 text-white hover:bg-orange-700 shadow-sm"
               >
                 Accept All
@@ -311,14 +427,14 @@ export default function CookieBanner() {
               </button>
               <button
                 type="button"
-                onClick={() => commitChoices(choices)}
+                onClick={handleSavePreferences}
                 className="px-4 py-2 text-sm font-medium rounded-md border border-orange-600 bg-white text-orange-600 hover:bg-orange-50"
               >
                 Save My Preferences
               </button>
               <button
                 type="button"
-                onClick={handleAcceptAll}
+                onClick={handleModalAcceptAll}
                 className="px-4 py-2 text-sm font-medium rounded-md bg-orange-600 text-white hover:bg-orange-700 shadow-sm"
               >
                 Accept All

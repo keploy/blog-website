@@ -5,7 +5,20 @@ import Footer from "./footer";
 import Meta from "./meta";
 import Script from "next/script";
 import ScrollToTop from "./ScrollToTop";
-import { useCategoryConsent } from "../hooks/useCookieConsent";
+import {
+  useAnalyticsAndMarketingConsent,
+  useCategoryConsent,
+} from "../hooks/useCookieConsent";
+import {
+  isDoNotSellOrShareEnabled,
+  isGlobalPrivacyControlEnabled,
+} from "../lib/cookie-consent";
+import {
+  GA_TRACKING_ID,
+  buildGtagBootstrapScript,
+  syncGtagPrivacyConfig,
+  type GtagPrivacyWindow,
+} from "../lib/gtag-privacy";
 
 export default function Layout({
   preview,
@@ -28,9 +41,28 @@ export default function Layout({
   ogType?: "article" | "website";
   publishedDate?: string;
 }) {
-  const analyticsAllowed = useCategoryConsent("analytics");
-  const marketingAllowed = useCategoryConsent("marketing");
+  const {
+    ready: consentReady,
+    analytics: analyticsAllowed,
+    marketing: marketingAllowed,
+  } = useAnalyticsAndMarketingConsent();
   const functionalAllowed = useCategoryConsent("functional");
+  const adsAllowed =
+    marketingAllowed && !isGlobalPrivacyControlEnabled() && !isDoNotSellOrShareEnabled();
+
+  useEffect(() => {
+    if (!consentReady) return;
+    if (!analyticsAllowed) {
+      if (
+        typeof window !== "undefined" &&
+        (window as unknown as GtagPrivacyWindow).__keployGtagPrivacyInit
+      ) {
+        syncGtagPrivacyConfig(false, { analyticsAllowed: false });
+      }
+      return;
+    }
+    syncGtagPrivacyConfig(marketingAllowed, { analyticsAllowed: true });
+  }, [consentReady, analyticsAllowed, marketingAllowed]);
 
   // Load Clarity only after the first user interaction (not on page load) — it's
   // a heavy session-recording script, so keep it off the initial load path.
@@ -76,19 +108,14 @@ export default function Layout({
         <>
           <Script
             id="gtag-loader"
-            src="https://www.googletagmanager.com/gtag/js?id=G-GYS09X6KHS"
+            src={`https://www.googletagmanager.com/gtag/js?id=${GA_TRACKING_ID}`}
             strategy="afterInteractive"
           />
           <Script
             id="google-ga"
             strategy="afterInteractive"
             dangerouslySetInnerHTML={{
-              __html: `
-          window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
-          gtag('js', new Date());
-          gtag('config', 'G-GYS09X6KHS');
-        `,
+              __html: buildGtagBootstrapScript(GA_TRACKING_ID, adsAllowed),
             }}
           />
         </>
@@ -138,7 +165,7 @@ export default function Layout({
         </>
       )}
 
-      {/* Apollo Tracking Script — gated on marketing consent. */}
+      {/* Apollo Tracking Script — gated on marketing consent + GPC/DNSS. */}
       {marketingAllowed && (
         <Script
           id="apollo-tracker"
@@ -146,6 +173,19 @@ export default function Layout({
           dangerouslySetInnerHTML={{
             __html: `
             function initApollo() {
+              var _gpc = false;
+              try {
+                _gpc = typeof navigator !== "undefined" && navigator.globalPrivacyControl === true;
+              } catch (e) {
+                _gpc = true;
+              }
+              var _dnss = false;
+              try {
+                _dnss = typeof document !== "undefined" && /(?:^|;\\s*)keploy_do_not_sell_share=\\s*1\\s*(?:;|$)/.test(document.cookie || "");
+              } catch (e) {
+                _dnss = true;
+              }
+              if (_gpc || _dnss) return;
               var n = Math.random().toString(36).substring(7);
               var o = document.createElement("script");
               o.src = "https://assets.apollo.io/micro/website-tracker/tracker.iife.js?nocache=" + n;

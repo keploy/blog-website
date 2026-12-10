@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import Router from "next/router";
 import Script from "next/script";
+import { isCategoryAllowed } from "../lib/cookie-consent";
 import { useCategoryConsent } from "../hooks/useCookieConsent";
 
 // LinkedIn Insight Tag (website retargeting + conversion tracking).
@@ -48,6 +49,7 @@ function LinkedInInsightRouteTracker() {
   useEffect(() => {
     const onRouteChangeComplete = (url: string) => {
       if (lastTrackedUrlRef.current === url) return;
+      if (!isCategoryAllowed("marketing")) return;
       lastTrackedUrlRef.current = url;
       // Once the snippet has run, lintrk is a queueing stub, so calls made
       // before insight.min.js downloads are kept. Before the snippet runs
@@ -76,28 +78,38 @@ export default function LinkedInInsightScript() {
     <>
       <Script id="linkedin-insight-base" strategy="lazyOnload">
         {`
-          window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
-          window._linkedin_data_partner_ids.push("${LINKEDIN_PARTNER_ID}");
-          (function(l) {
-            if (!l) {
-              window.lintrk = function(a, b) { window.lintrk.q.push([a, b]); };
-              window.lintrk.q = [];
+          (function() {
+            var _gpc = false;
+            try {
+              _gpc = typeof navigator !== "undefined" && navigator.globalPrivacyControl === true;
+            } catch (e) {
+              _gpc = true;
             }
-            var s = document.getElementsByTagName("script")[0];
-            var b = document.createElement("script");
-            b.type = "text/javascript";
-            b.async = true;
-            b.src = "https://snap.licdn.com/li.lms-analytics/insight.min.js";
-            s.parentNode.insertBefore(b, s);
-          })(window.lintrk);
+            var _dnss = false;
+            try {
+              _dnss = typeof document !== "undefined" && /(?:^|;\\s*)keploy_do_not_sell_share=\\s*1\\s*(?:;|$)/.test(document.cookie || "");
+            } catch (e) {
+              _dnss = true;
+            }
+            if (_gpc || _dnss) return;
+            window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
+            window._linkedin_data_partner_ids.push(${JSON.stringify(LINKEDIN_PARTNER_ID)});
+            (function(l) {
+              if (!l) {
+                window.lintrk = function(a, b) { window.lintrk.q.push([a, b]); };
+                window.lintrk.q = [];
+              }
+              var s = document.getElementsByTagName("script")[0];
+              var b = document.createElement("script");
+              b.type = "text/javascript";
+              b.async = true;
+              b.src = "https://snap.licdn.com/li.lms-analytics/insight.min.js";
+              s.parentNode.insertBefore(b, s);
+            })(window.lintrk);
+          })();
         `}
       </Script>
       <LinkedInInsightRouteTracker />
-      <noscript
-        dangerouslySetInnerHTML={{
-          __html: `<img height="1" width="1" style="display:none" alt="" src="https://px.ads.linkedin.com/collect/?pid=${LINKEDIN_PARTNER_ID}&fmt=gif" />`,
-        }}
-      />
     </>
   );
 }
