@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-09</lastmod>
+    <lastmod>2026-12-10</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-09</lastmod>
+    <lastmod>2026-12-10</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -1314,6 +1314,15 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/09/A-Complete-Guide-to-End-to-End-Testing-with-Keploy.webp</image:loc>
       <image:title>end to end testing</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/ephemeral-environments</loc>
+    <lastmod>2026-12-09</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/ephemeral-environments.webp</image:loc>
+      <image:title>What Are Ephemeral Environments? A Practical Guide</image:title>
     </image:image>
   </url>
   <url>
@@ -2637,11 +2646,11 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/regression-testing-an-introductory-guide</loc>
-    <lastmod>2026-12-09</lastmod>
+    <lastmod>2026-12-10</lastmod>
     <priority>0.70</priority>
     <image:image>
-      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/03/Regression-Testing-Guide-Tools-Best-Practices.webp</image:loc>
-      <image:title>Regression Testing: Guide, Tools &amp; Best Practices</image:title>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/regression-testing-what-it-is-types-examples-1.webp</image:loc>
+      <image:title>Regression testing: a code change ships, existing tests re-run, and the result is either nothing broke or a regression is found</image:title>
     </image:image>
   </url>
   <url>
