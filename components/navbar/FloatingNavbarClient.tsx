@@ -207,12 +207,13 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
   return (
     <div className="flex items-center justify-between overflow-visible">
       {/* Logo */}
-      <Link href="https://keploy.io/" className="flex items-center gap-2 z-50 w-[80px] shrink-0">
+      <Link href="https://keploy.io/" className="flex items-center gap-2 z-50 w-[80px] shrink-0 overflow-visible">
         <Image
           src={sideBySideSvg}
           alt="Keploy Logo"
           width={80}
           height={30}
+          className="h-auto w-full object-contain"
         />
       </Link>
 
