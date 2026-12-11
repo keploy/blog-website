@@ -1789,6 +1789,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/how-to-load-test-a-website</loc>
+    <lastmod>2026-12-05</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/l14-featured-load-test-website.webp</image:loc>
+      <image:title>How to load test a website or web app: many visitors sending traffic to a set of servers</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/how-to-mock-backend-of-selenium-tests-using-keploy</loc>
     <lastmod>2026-08-18</lastmod>
     <priority>0.70</priority>
