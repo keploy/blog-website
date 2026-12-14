@@ -107,3 +107,49 @@ test("keeps wordpress-encoded ampersands as query separators", () => {
     `${B}/community/what-is-unit-testing?ref=1`,
   );
 });
+
+test("old community and blog hosts go straight to the blog post", () => {
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/soap-vs-rest-choosing-the-right-api-protocol"),
+    `${B}/community/soap-vs-rest-choosing-the-right-api-protocol`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/access-control-testing?utm_source=hashnode&utm_medium=feed"),
+    `${B}/community/access-control-testing`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/?isDarkTheme=true&deviceType=desktop"),
+    `${B}/community`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://blog.keploy.io/automated-e2e-tests-using-property-based-testing-part-ii"),
+    `${B}/technology/automated-e2e-tests-using-property-based-testing-part-ii`,
+  );
+});
+
+test("docs links skip the docs.keploy.io hop and the missing-slash 302", () => {
+  assert.equal(normalizeKeployHref("https://docs.keploy.io/"), "https://keploy.io/docs/");
+  assert.equal(normalizeKeployHref("https://docs.keploy.io"), "https://keploy.io/docs/");
+  assert.equal(
+    normalizeKeployHref("https://docs.keploy.io/docs/server/installation"),
+    "https://keploy.io/docs/server/installation/",
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/docs/ci-cd/github#steps"),
+    "https://keploy.io/docs/ci-cd/github/#steps",
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/docs/llms.txt"),
+    "https://keploy.io/docs/llms.txt",
+  );
+});
+
+test("app links get https, landing redirects resolve to the blog post", () => {
+  assert.equal(normalizeKeployHref("http://app.keploy.io"), "https://app.keploy.io/");
+  assert.equal(normalizeKeployHref("https://app.keploy.io/signin"), "https://app.keploy.io/signin");
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/what-is-integration-testing"),
+    `${B}/community/integration-testing-a-comprehensive-guide`,
+  );
+  assert.equal(normalizeKeployHref("https://example.com/docs"), "https://example.com/docs");
+});

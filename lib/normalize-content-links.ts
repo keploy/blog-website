@@ -6,12 +6,29 @@ import vercelConfig from "../vercel.json";
 // through a redirect (trailing slashes, doubled slashes, scheme-less
 // "keploy.io/..." hrefs, ChatGPT utm tags, renamed slugs). Search Console
 // flags every one of them, and they can only be fixed post by post in WP, so
-// they are rewritten to the final URL at render time. Only keploy.io links are
-// touched, and only /blog paths have their path rewritten.
+// they are rewritten to the final URL at render time. Only keploy.io links
+// (and the old community/blog/docs hosts that redirect into it) are touched.
 
 const BLOG_PREFIX = "/blog";
 const KEPLOY_HOSTS = new Set(["keploy.io", "www.keploy.io"]);
 const MAX_REDIRECT_HOPS = 5;
+
+// Old hosts that redirect into keploy.io, dropping the query string:
+// community.keploy.io/<slug> -> /blog/community/<slug>,
+// blog.keploy.io/<slug> -> /blog/technology/<slug>, docs.keploy.io/x -> /x.
+const OLD_HOST_PREFIX: Record<string, string> = {
+  "community.keploy.io": `${BLOG_PREFIX}/community`,
+  "blog.keploy.io": `${BLOG_PREFIX}/technology`,
+  "docs.keploy.io": "",
+};
+
+// Hosts that only redirect http to https.
+const HTTPS_ONLY_HOSTS = new Set(["app.keploy.io", "beta.keploy.io"]);
+
+// Landing pages that redirect into the blog (landing next.config.js).
+const LANDING_TO_BLOG: Record<string, string> = {
+  "/what-is-integration-testing": `${BLOG_PREFIX}/community/integration-testing-a-comprehensive-guide`,
+};
 
 // Exact-path redirects keyed by full /blog path. First writer wins, matching
 // the order they apply in production: vercel.json, next.config, then the
@@ -61,11 +78,38 @@ export function normalizeKeployHref(href: string): string {
   } catch {
     return href;
   }
-  if (!KEPLOY_HOSTS.has(url.hostname)) return href;
-
   const before = url.toString();
+
+  if (HTTPS_ONLY_HOSTS.has(url.hostname)) {
+    if (url.protocol === "https:") return href;
+    url.protocol = "https:";
+    const upgraded = url.toString();
+    return hadEncodedAmp ? upgraded.replace(/&/g, "&amp;") : upgraded;
+  }
+
+  const oldHostPrefix = OLD_HOST_PREFIX[url.hostname];
+  if (oldHostPrefix !== undefined) {
+    if (oldHostPrefix) {
+      url.pathname = `${oldHostPrefix}${url.pathname === "/" ? "" : url.pathname}`;
+      url.search = "";
+    } else if (!url.pathname.startsWith("/docs")) {
+      url.pathname = `/docs${url.pathname}`;
+    }
+  } else if (!KEPLOY_HOSTS.has(url.hostname)) {
+    return href;
+  }
   url.protocol = "https:";
   url.hostname = "keploy.io";
+
+  if (LANDING_TO_BLOG[url.pathname.replace(/\/+$/, "")]) {
+    url.pathname = LANDING_TO_BLOG[url.pathname.replace(/\/+$/, "")];
+  }
+
+  // keploy.io/docs/x 302s to /docs/x/ on S3.
+  if (url.pathname === "/docs" || url.pathname.startsWith("/docs/")) {
+    const last = url.pathname.split("/").pop() ?? "";
+    if (!url.pathname.endsWith("/") && !last.includes(".")) url.pathname += "/";
+  }
 
   const path = url.pathname;
   if (path === BLOG_PREFIX || path.startsWith(`${BLOG_PREFIX}/`)) {
