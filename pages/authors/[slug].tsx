@@ -173,9 +173,16 @@ export const getStaticProps: GetStaticProps = async ({
   // published the post, which is often not the credited writer.
   try {
     const wanted = sanitizeAuthorSlug(slugParam);
+    // A co-written post ("A, B") belongs on A's page, B's page and the
+    // combined "a-b" page the post schema links to.
+    const bylineSlugs = (byline: string) => [
+      sanitizeAuthorSlug(byline),
+      ...byline.split(/\s*,\s*/).map(sanitizeAuthorSlug),
+    ];
     const slugs = (await getPostAuthors())
-      .filter(({ ppmaAuthorName }) =>
-        typeof ppmaAuthorName === "string" && sanitizeAuthorSlug(ppmaAuthorName) === wanted
+      .filter(
+        ({ ppmaAuthorName }) =>
+          typeof ppmaAuthorName === "string" && bylineSlugs(ppmaAuthorName).includes(wanted)
       )
       .map(({ slug }) => slug);
     if (slugs.length) filteredPosts = (await getPostsBySlugs(slugs)).edges;
@@ -184,7 +191,10 @@ export const getStaticProps: GetStaticProps = async ({
     console.error("authors/[slug] byline lookup failed:", error);
   }
 
-  if (!filteredPosts.length) {
+  // The account lookup below returns at most 10 posts and can mix bylines, so
+  // it only runs when the byline list loaded and had nothing. After a failed
+  // load the page 404s on the short error TTL and retries.
+  if (!filteredPosts.length && !wordpressFailed) {
     for (const candidate of Array.from(candidateAuthorNames)) {
       if (!candidate) continue;
       try {
