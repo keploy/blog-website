@@ -73,7 +73,7 @@ export default function PostByTags({ postsByTags, preview, tagSlug: tagSlugProp 
 
 export const getStaticPaths: GetStaticPaths = async () => {
   const edgesAllTags = await getAllTags();
-  const paths = edgesAllTags.map((node) => `/tag/${node.name}`) || []; // Extract tag names from the nodes and create paths
+  const paths = edgesAllTags.map((node) => ({ params: { slug: node.name.trim().replace(/\s+/g, "-") } })) || [];
   return {
     paths: paths,
     fallback: "blocking",
