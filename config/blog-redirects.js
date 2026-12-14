@@ -207,11 +207,6 @@ const blogRedirects = [
   // Dead slugs linked from post content (no post at that URL)
   // ──────────────────────────────────────────────────────────
   {
-    source: '/community/canary-deployment',
-    destination: '/community/deployment-strategies',
-    permanent: true,
-  },
-  {
     source: '/community/rest-vs-graphql-whats-the-differenc',
     destination: '/community/rest-vs-graphql-whats-the-difference',
     permanent: true,
