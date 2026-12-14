@@ -115,7 +115,7 @@ test("old community and blog hosts go straight to the blog post", () => {
   );
   assert.equal(
     normalizeKeployHref("https://community.keploy.io/access-control-testing?utm_source=hashnode&utm_medium=feed"),
-    `${B}/community/access-control-testing`,
+    `${B}/community/access-control-testing-guide`,
   );
   assert.equal(
     normalizeKeployHref("https://community.keploy.io/?isDarkTheme=true&deviceType=desktop"),
@@ -173,4 +173,16 @@ test("old host links in img src and srcset are left alone", () => {
   const html =
     '<img src="https://community.keploy.io/wp-content/a.png" srcset="https://blog.keploy.io/b.png 2x">';
   assert.equal(normalizeContentLinks(html), html);
+});
+
+test("trailing junk and linkedin trk params are dropped from blog links", () => {
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/what-is-a-flaky-test)"),
+    `${B}/community/what-is-a-flaky-test`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/best-browser-for-mac-in-2025?trk=article-ssr-frontend-pulse_little-text-block"),
+    `${B}/community/best-browser-for-mac-in-2025`,
+  );
+  assert.equal(normalizeKeployHref("https://keploy.io/blog/community/x?a=b%20c"), "https://keploy.io/blog/community/x?a=b%20c");
 });

@@ -118,13 +118,15 @@ export function normalizeKeployHref(href: string): string {
 
   const path = url.pathname;
   if (path === BLOG_PREFIX || path.startsWith(`${BLOG_PREFIX}/`)) {
-    const cleaned = path.replace(/\/{2,}/g, "/").replace(/[/:]+$/, "");
+    const cleaned = path.replace(/\/{2,}/g, "/").replace(/[/:*)\]]+$/, "");
     url.pathname = resolveRenamedPath(cleaned || BLOG_PREFIX);
   }
 
   if (url.searchParams.get("utm_source") === "chatgpt.com") {
     url.searchParams.delete("utm_source");
   }
+  // LinkedIn's share tracking, copied along with the link.
+  if (url.searchParams.has("trk")) url.searchParams.delete("trk");
 
   const after = url.toString();
   if (after === before && !schemeless) return href;
