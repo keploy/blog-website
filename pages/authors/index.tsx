@@ -51,12 +51,20 @@ export default function Authors({
             url: `${SITE_URL}/authors`,
             description:
               "Engineers, developers, and QA experts writing on the Keploy blog about testing, automation, and software quality.",
-            items: authorArray
-              .filter((node) => node.ppmaAuthorName)
-              .map((node) => ({
-                url: `${SITE_URL}/authors/${sanitizeAuthorSlug(node.ppmaAuthorName)}`,
-                name: node.ppmaAuthorName,
-              })),
+            // One entry per author, not per post.
+            items: Array.from(
+              new Map(
+                authorArray
+                  .filter((node) => typeof node.ppmaAuthorName === "string" && node.ppmaAuthorName)
+                  .map((node) => [
+                    sanitizeAuthorSlug(node.ppmaAuthorName),
+                    {
+                      url: `${SITE_URL}/authors/${sanitizeAuthorSlug(node.ppmaAuthorName)}`,
+                      name: node.ppmaAuthorName,
+                    },
+                  ])
+              ).values()
+            ),
           }),
         ]}
         canonicalUrl={`${SITE_URL}/authors`}

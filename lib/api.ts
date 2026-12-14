@@ -165,6 +165,10 @@ export async function getAllPosts() {
       `
       query AllPosts($after: String) {
         posts(first: 50, after: $after, where: { orderby: { field: DATE, order: DESC } }) {
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
           edges {
             node {
               title
@@ -322,6 +326,67 @@ const reviewAuthorMemo = createMemo<any>();
 
 export function getReviewAuthorDetailsCached(authorName: string) {
   return reviewAuthorMemo(authorName, () => getReviewAuthorDetails(authorName));
+}
+
+/**
+ * Slug and byline of every post. Author pages are keyed by the byline
+ * (ppmaAuthorName), which WordPress cannot filter on, so they match against
+ * this list. It is light enough to page through in one go and is memoized
+ * because every author page needs it.
+ */
+const postAuthorsMemo = createMemo<{ slug: string; ppmaAuthorName: unknown }[]>();
+
+export function getPostAuthors() {
+  return postAuthorsMemo("all", async () => {
+    const rows: { slug: string; ppmaAuthorName: unknown }[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data = await fetchAPI(
+        `query PostAuthors($after: String) {
+          posts(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            edges { node { slug ppmaAuthorName } }
+          }
+        }`,
+        { variables: { after } }
+      );
+      rows.push(...(data?.posts?.edges ?? []).map(({ node }) => node));
+      const pageInfo = data?.posts?.pageInfo;
+      if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) break;
+      after = pageInfo.endCursor;
+    }
+    return rows;
+  });
+}
+
+/** Full card data for the given post slugs, newest first. */
+export async function getPostsBySlugs(slugs: string[]) {
+  const edges = [];
+  for (let i = 0; i < slugs.length; i += 50) {
+    const data = await fetchAPI(
+      `query PostsBySlugs($slugs: [String]) {
+        posts(first: 50, where: { nameIn: $slugs, orderby: { field: DATE, order: DESC } }) {
+          edges {
+            node {
+              title
+              excerpt
+              slug
+              date
+              postId
+              featuredImage { node { sourceUrl } }
+              author { node { name } }
+              ppmaAuthorName
+              categories { edges { node { name } } }
+            }
+          }
+        }
+      }`,
+      { variables: { slugs: slugs.slice(i, i + 50) } }
+    );
+    edges.push(...(data?.posts?.edges ?? []));
+  }
+  edges.sort((a, b) => (b.node?.date ?? "").localeCompare(a.node?.date ?? ""));
+  return { edges };
 }
 
 /** Reviewing authors shown on every post page. */

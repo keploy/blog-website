@@ -3,7 +3,8 @@ import Layout from "../../components/layout";
 import Header from "../../components/header";
 import Container from "../../components/container";
 import {
-  getAllPosts,
+  getPostAuthors,
+  getPostsBySlugs,
   getContent,
   getPostsByAuthorName,
 } from "../../lib/api";
@@ -100,10 +101,10 @@ export default function AuthorPage({ preview, filteredPosts, content }) {
 }
 export const getStaticPaths: GetStaticPaths = async ({ }) => {
   try {
-    const allPosts = await getAllPosts();
+    const postAuthors = await getPostAuthors();
     const uniqueNames = new Set<string>();
 
-    allPosts?.edges?.forEach(({ node }) => {
+    postAuthors.forEach((node) => {
       const authorName = node?.ppmaAuthorName;
       if (typeof authorName === "string" && authorName.trim().length > 0) {
         uniqueNames.add(authorName);
@@ -167,36 +168,36 @@ export const getStaticProps: GetStaticProps = async ({
   // than pinning a real author page as a 404 for a day.
   let wordpressFailed = false;
 
-  for (const candidate of Array.from(candidateAuthorNames)) {
-    if (!candidate) continue;
-    try {
-      const postsResponse = await getPostsByAuthorName(candidate);
-      const edges = postsResponse?.edges || [];
-      if (edges.length > 0) {
-        filteredPosts = edges;
-        break;
-      }
-    } catch (error) {
-      wordpressFailed = true;
-      console.error(`authors/[slug] failed to fetch posts for candidate "${candidate}":`, error);
-    }
+  // Author URLs are built from the post byline (ppmaAuthorName), so match on
+  // that first. WordPress's authorName filter only knows the account that
+  // published the post, which is often not the credited writer.
+  try {
+    const wanted = sanitizeAuthorSlug(slugParam);
+    const slugs = (await getPostAuthors())
+      .filter(({ ppmaAuthorName }) =>
+        typeof ppmaAuthorName === "string" && sanitizeAuthorSlug(ppmaAuthorName) === wanted
+      )
+      .map(({ slug }) => slug);
+    if (slugs.length) filteredPosts = (await getPostsBySlugs(slugs)).edges;
+  } catch (error) {
+    wordpressFailed = true;
+    console.error("authors/[slug] byline lookup failed:", error);
   }
 
   if (!filteredPosts.length) {
-    try {
-      const allPostsResponse = await getAllPosts();
-      filteredPosts =
-        allPostsResponse?.edges?.filter(({ node }) => {
-          const candidateName = node?.ppmaAuthorName;
-          if (!candidateName || Array.isArray(candidateName)) {
-            return false;
-          }
-          return sanitizeAuthorSlug(candidateName) === sanitizeAuthorSlug(slugParam);
-        }) || [];
-    } catch (error) {
-      wordpressFailed = true;
-      console.error("authors/[slug] fallback to getAllPosts failed:", error);
-      filteredPosts = [];
+    for (const candidate of Array.from(candidateAuthorNames)) {
+      if (!candidate) continue;
+      try {
+        const postsResponse = await getPostsByAuthorName(candidate);
+        const edges = postsResponse?.edges || [];
+        if (edges.length > 0) {
+          filteredPosts = edges;
+          break;
+        }
+      } catch (error) {
+        wordpressFailed = true;
+        console.error(`authors/[slug] failed to fetch posts for candidate "${candidate}":`, error);
+      }
     }
   }
 
