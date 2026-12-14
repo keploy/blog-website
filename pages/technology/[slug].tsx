@@ -40,6 +40,7 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
+import { normalizeContentLinks } from "../../lib/normalize-content-links";
 
 const postBody = ({ content, post }) => {
   const urlPattern = /https:\/\/keploy\.io\/wp\/author\/[^\/]+\//g;
@@ -387,7 +388,8 @@ export const getStaticProps: GetStaticProps = async ({
     return {
       props: {
         preview,
-        post: data.post,
+        // Old-host links also live in the page data, so rewrite them here too.
+        post: { ...data.post, content: normalizeContentLinks(data.post.content) },
         posts: moreStories?.techMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slugParam),

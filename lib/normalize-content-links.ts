@@ -15,7 +15,8 @@ const MAX_REDIRECT_HOPS = 5;
 
 // Old hosts that redirect into keploy.io, dropping the query string:
 // community.keploy.io/<slug> -> /blog/community/<slug>,
-// blog.keploy.io/<slug> -> /blog/technology/<slug>, docs.keploy.io/x -> /x.
+// blog.keploy.io/<slug> -> /blog/technology/<slug>,
+// docs.keploy.io/x -> /docs/x (docs.keploy.io/docs/x keeps its /docs).
 const OLD_HOST_PREFIX: Record<string, string> = {
   "community.keploy.io": `${BLOG_PREFIX}/community`,
   "blog.keploy.io": `${BLOG_PREFIX}/technology`,
@@ -68,8 +69,11 @@ export function normalizeKeployHref(href: string): string {
   let candidate = (hadEncodedAmp ? href.replace(/&(?:amp|#0*38);/g, "&") : href).trim();
 
   // href="keploy.io/slack" resolves relative to the post URL and 404s.
-  const schemeless = /^(www\.)?keploy\.io(?=$|[/?#])/i.test(candidate);
-  if (schemeless) candidate = `https://${candidate}`;
+  const knownHost = /^(?:www\.|community\.|blog\.|docs\.)?keploy\.io(?=$|[/?#:])/i;
+  const protocolRelative = candidate.startsWith("//") && knownHost.test(candidate.slice(2));
+  const schemeless = protocolRelative || knownHost.test(candidate);
+  if (protocolRelative) candidate = `https:${candidate}`;
+  else if (schemeless) candidate = `https://${candidate}`;
   if (!/^https?:\/\//i.test(candidate)) return href;
 
   let url: URL;
@@ -91,15 +95,16 @@ export function normalizeKeployHref(href: string): string {
   if (oldHostPrefix !== undefined) {
     if (oldHostPrefix) {
       url.pathname = `${oldHostPrefix}${url.pathname === "/" ? "" : url.pathname}`;
-      url.search = "";
     } else if (!url.pathname.startsWith("/docs")) {
       url.pathname = `/docs${url.pathname}`;
     }
+    url.search = "";
   } else if (!KEPLOY_HOSTS.has(url.hostname)) {
     return href;
   }
   url.protocol = "https:";
   url.hostname = "keploy.io";
+  url.port = "";
 
   if (LANDING_TO_BLOG[url.pathname.replace(/\/+$/, "")]) {
     url.pathname = LANDING_TO_BLOG[url.pathname.replace(/\/+$/, "")];

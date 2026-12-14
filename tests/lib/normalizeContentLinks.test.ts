@@ -153,3 +153,24 @@ test("app links get https, landing redirects resolve to the blog post", () => {
   );
   assert.equal(normalizeKeployHref("https://example.com/docs"), "https://example.com/docs");
 });
+
+test("old hosts without a scheme, with a port or a query still land on the final url", () => {
+  assert.equal(normalizeKeployHref("//community.keploy.io/soap-vs-rest"), `${B}/community/soap-vs-rest`);
+  assert.equal(normalizeKeployHref("docs.keploy.io/docs/server/install"), "https://keploy.io/docs/server/install/");
+  assert.equal(
+    normalizeKeployHref("http://community.keploy.io:8080/soap-vs-rest"),
+    `${B}/community/soap-vs-rest`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://docs.keploy.io/docs/server/install?x=1"),
+    "https://keploy.io/docs/server/install/",
+  );
+  assert.equal(normalizeKeployHref("HTTPS://Community.Keploy.io/soap-vs-rest"), `${B}/community/soap-vs-rest`);
+  assert.equal(normalizeKeployHref("//cdn.example.com/a.js"), "//cdn.example.com/a.js");
+});
+
+test("old host links in img src and srcset are left alone", () => {
+  const html =
+    '<img src="https://community.keploy.io/wp-content/a.png" srcset="https://blog.keploy.io/b.png 2x">';
+  assert.equal(normalizeContentLinks(html), html);
+});
