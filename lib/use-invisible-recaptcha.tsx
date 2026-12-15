@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Script from 'next/script';
 
 declare global {
@@ -14,18 +14,32 @@ declare global {
 
 /** How long to wait for the reCAPTCHA script before failing open (ms). */
 const CAPTCHA_WATCHDOG_MS = 10000;
+/** How long getToken() waits for an in-flight script load before failing open (ms). */
+const WAIT_FOR_SCRIPT_MS = 3500;
+/** Poll cadence while waiting for window.grecaptcha.enterprise to attach (ms). */
+const WAIT_POLL_MS = 50;
 /** Ceiling on a single execute() call — a hung call must not strand the lead (ms). */
 const EXECUTE_TIMEOUT_MS = 5000;
 
 export const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
 
+// Shared script failure state across concurrent hook instances on the same
+// page (next/script deduplicates by src, so onError only fires on one mount).
+let sharedScriptFailed = false;
+const sharedListeners = new Set<() => void>();
+
+function notifySharedListeners() {
+  sharedListeners.forEach((fn) => fn());
+}
+
 /**
  * Invisible score-based reCAPTCHA Enterprise, mirroring the landing repo's
  * ReportGate flow: tokens are minted at submit time via
- * grecaptcha.enterprise.execute() and verified server-side by the telemetry
- * service. Everything fails OPEN — a blocked or broken captcha never blocks
- * the visitor's action; the lead is simply sent with an empty token and
- * rejected server-side (visible in telemetry logs).
+ * grecaptcha.enterprise.execute() and verified server-side. If the script is
+ * still loading at submit time, getToken() awaits it briefly; if the script is
+ * blocked or fails to load, getToken() resolves to an empty string so callers
+ * never hang (lead capture accepts fail-open, while /public/newsletter fails
+ * closed on the server and surfaces a verification error to the visitor).
  *
  * The badge is hidden globally (styles/index.css), which Google's terms
  * permit only when the "Protected by reCAPTCHA" attribution is shown next
@@ -36,13 +50,51 @@ export const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
 export function useInvisibleRecaptcha(active: boolean) {
   const [scriptReady, setScriptReady] = useState(false);
   const [captchaFailed, setCaptchaFailed] = useState(false);
+  const captchaFailedRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const waitersRef = useRef<Array<() => void>>([]);
+  const cleanupsRef = useRef<Set<() => void>>(new Set());
+
+  const wakeWaiters = useCallback(() => {
+    const pending = waitersRef.current;
+    waitersRef.current = [];
+    for (const notify of pending) notify();
+  }, []);
+
+  const markReady = useCallback(() => {
+    sharedScriptFailed = false;
+    if (!unmountedRef.current) setScriptReady(true);
+    wakeWaiters();
+    notifySharedListeners();
+  }, [wakeWaiters]);
+
+  const markFailed = useCallback(() => {
+    sharedScriptFailed = true;
+    captchaFailedRef.current = true;
+    if (!unmountedRef.current) setCaptchaFailed(true);
+    wakeWaiters();
+    notifySharedListeners();
+  }, [wakeWaiters]);
+
+  // Clear every pending waitForEnterprise / execute timer on unmount so SPA
+  // navigation never leaves dangling intervals or timeouts behind.
+  useEffect(() => {
+    unmountedRef.current = false;
+    const cleanups = cleanupsRef.current;
+    return () => {
+      unmountedRef.current = true;
+      cleanups.forEach((cancel) => cancel());
+      cleanups.clear();
+      waitersRef.current = [];
+    };
+  }, []);
 
   // On re-navigation the script may already be in the window before this
   // hook's Script element mounts (next/script re-fires onReady on remount,
   // but only after mount) — recover the ready state immediately.
   useEffect(() => {
-    if (active && !scriptReady && window.grecaptcha?.enterprise) setScriptReady(true);
-  }, [active, scriptReady]);
+    if (active && !scriptReady && window.grecaptcha?.enterprise) markReady();
+  }, [active, scriptReady, markReady]);
 
   // Fail-open watchdog: Script onError only fires for outright load failures.
   // A stalled request or blocked follow-up resources would otherwise never
@@ -51,26 +103,80 @@ export function useInvisibleRecaptcha(active: boolean) {
   useEffect(() => {
     if (!active || !RECAPTCHA_SITE_KEY || scriptReady || captchaFailed) return;
     const timer = setTimeout(() => {
-      if (window.grecaptcha?.enterprise) setScriptReady(true);
-      else setCaptchaFailed(true);
+      if (window.grecaptcha?.enterprise) markReady();
+      else markFailed();
     }, CAPTCHA_WATCHDOG_MS);
     return () => clearTimeout(timer);
-  }, [active, scriptReady, captchaFailed]);
+  }, [active, scriptReady, captchaFailed, markReady, markFailed]);
+
+  const waitForEnterprise = (): Promise<
+    NonNullable<NonNullable<Window['grecaptcha']>['enterprise']> | undefined
+  > => {
+    if (typeof window === 'undefined' || !RECAPTCHA_SITE_KEY || unmountedRef.current) {
+      return Promise.resolve(undefined);
+    }
+    if (window.grecaptcha?.enterprise) {
+      sharedScriptFailed = false;
+      return Promise.resolve(window.grecaptcha.enterprise);
+    }
+    if (!active || captchaFailedRef.current || sharedScriptFailed) {
+      return Promise.resolve(undefined);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (cancelled: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        clearInterval(poller);
+        waitersRef.current = waitersRef.current.filter((fn) => fn !== onEvent);
+        sharedListeners.delete(onEvent);
+        cleanupsRef.current.delete(cancel);
+        resolve(cancelled ? undefined : window.grecaptcha?.enterprise);
+      };
+      const cancel = () => finish(true);
+      const onEvent = () => {
+        if (unmountedRef.current) {
+          finish(true);
+          return;
+        }
+        if (window.grecaptcha?.enterprise || captchaFailedRef.current || sharedScriptFailed) {
+          finish(false);
+        }
+      };
+      const timeout = setTimeout(() => finish(false), WAIT_FOR_SCRIPT_MS);
+      const poller = setInterval(onEvent, WAIT_POLL_MS);
+      waitersRef.current.push(onEvent);
+      sharedListeners.add(onEvent);
+      cleanupsRef.current.add(cancel);
+    });
+  };
 
   // Mint a token invisibly; resolve '' on any failure or hang (fail open).
-  // Checks the live window rather than captchaFailed: if the script arrived
-  // after the watchdog latched, a real token is still mintable.
-  const getToken = (action: string): Promise<string> => {
-    const enterprise = window.grecaptcha?.enterprise;
-    if (!RECAPTCHA_SITE_KEY || !enterprise) return Promise.resolve('');
+  // Awaits an in-flight script load briefly so fast/autofilled submits don't
+  // race ahead of enterprise.js.
+  const getToken = async (action: string): Promise<string> => {
+    if (!RECAPTCHA_SITE_KEY || unmountedRef.current) return '';
+    const enterprise = await waitForEnterprise();
+    if (!enterprise || unmountedRef.current) return '';
     return new Promise<string>((resolve) => {
-      const timer = setTimeout(() => resolve(''), EXECUTE_TIMEOUT_MS);
+      let settled = false;
       const settle = (token: string) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        cleanupsRef.current.delete(cancel);
         resolve(token);
       };
+      const cancel = () => settle('');
+      const timer = setTimeout(() => settle(''), EXECUTE_TIMEOUT_MS);
+      cleanupsRef.current.add(cancel);
       try {
         enterprise.ready(() => {
+          if (settled || unmountedRef.current) {
+            settle('');
+            return;
+          }
           enterprise
             .execute(RECAPTCHA_SITE_KEY, { action })
             .then(settle)
@@ -87,8 +193,8 @@ export function useInvisibleRecaptcha(active: boolean) {
       <Script
         src={`https://www.google.com/recaptcha/enterprise.js?render=${RECAPTCHA_SITE_KEY}`}
         strategy="afterInteractive"
-        onReady={() => setScriptReady(true)}
-        onError={() => setCaptchaFailed(true)}
+        onReady={markReady}
+        onError={markFailed}
       />
     ) : null;
 
