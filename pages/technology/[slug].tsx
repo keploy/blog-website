@@ -40,7 +40,7 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
-import { normalizeContentLinks, resolveRenamedPath } from "../../lib/normalize-content-links";
+import { isMangledSlug, normalizeContentLinks, resolveRenamedPath } from "../../lib/normalize-content-links";
 
 const postBody = ({ content, post }) => {
   const urlPattern = /https:\/\/keploy\.io\/wp\/author\/[^\/]+\//g;
@@ -342,10 +342,9 @@ export const getStaticProps: GetStaticProps = async ({
       };
     }
 
-    // WordPress finds a post from a loose slug ("slug]", "slug)", "slug:"), so
-    // a mangled link renders the post as a duplicate whose canonical can point
-    // at a redirect. Send it to the post's final URL instead.
-    if (data.post.slug && decodeURIComponent(data.post.slug) !== realSlug) {
+    // A mangled link would render the post as a duplicate; send it to the
+    // post's final URL. Only for junk-suffixed slugs, never a prerendered path.
+    if (data.post.slug && isMangledSlug(String(realSlug), data.post.slug)) {
       return {
         redirect: {
           destination: resolveRenamedPath(`/blog/technology/${data.post.slug}`).replace(/^\/blog/, ""),

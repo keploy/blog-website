@@ -69,6 +69,21 @@ export function resolveRenamedPath(path: string): string {
 // post whose URL redirects (an old duplicate, or a post filed under the wrong
 // category) is linked through a 308. Drop the duplicates and point category
 // moves at the category the post is served from.
+// True when `requested` is the post's slug plus stray trailing punctuation
+// ("slug]", "slug)", "slug:", "slug**"), the loose match WordPress resolves.
+export function isMangledSlug(requested: string, real: string): boolean {
+  const decode = (v: string) => {
+    try {
+      return decodeURIComponent(v);
+    } catch {
+      return v;
+    }
+  };
+  const r = decode(requested);
+  const p = decode(real);
+  return r !== p && r.startsWith(p) && /^[\])}:*"'.,]+$/.test(r.slice(p.length));
+}
+
 export function withFinalPostUrls<T extends { node?: any }>(edges: T[]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];

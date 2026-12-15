@@ -9,6 +9,7 @@ import {
   normalizeContentLinks,
   normalizeKeployHref,
   withFinalPostUrls,
+  isMangledSlug,
 } from "../../lib/normalize-content-links";
 
 const B = "https://keploy.io/blog";
@@ -226,4 +227,13 @@ test("stray quotes, empty queries and beehiiv ids are dropped from blog links", 
     normalizeKeployHref("https://keploy.io/blog/community/podman-vs-docker?_bhlid=f1bd5de9b95a0e0ee6884ba8ac5eade6c469d061"),
     `${B}/community/podman-vs-docker`,
   );
+});
+
+test("only junk-suffixed slugs count as mangled", () => {
+  assert.equal(isMangledSlug("what-is-a-flaky-test)", "what-is-a-flaky-test"), true);
+  assert.equal(isMangledSlug("guide-to-automated-testing-tools-in-2025%5D", "guide-to-automated-testing-tools-in-2025"), true);
+  assert.equal(isMangledSlug("docker-containers**", "docker-containers"), true);
+  assert.equal(isMangledSlug("what-is-a-flaky-test", "what-is-a-flaky-test"), false);
+  assert.equal(isMangledSlug("getting-started-unit-testing-go", "some-other-post"), false);
+  assert.equal(isMangledSlug("unit-testing-in-go", "unit-testing"), false);
 });
