@@ -671,8 +671,10 @@ export default function PostBody({
           )}
         </div>
 
-        {/* Right — Sidebar (wide desktop only, ≥1440px) */}
-        <aside className="hidden min-[1440px]:flex pl-6 sticky top-24 self-start justify-start">
+        {/* Right — Sidebar (wide desktop only, ≥1440px). Stretches with the
+            article column so the newsletter card inside BlogSidebar can stick
+            cleanly without trapping its lower fields below the viewport. */}
+        <aside className="hidden min-[1440px]:flex pl-6 justify-start">
           <BlogSidebar />
         </aside>
       </div>

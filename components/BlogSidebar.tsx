@@ -349,7 +349,10 @@ function SidebarAdBanner() {
 /* ── Composed Sidebar ── */
 export default function BlogSidebar() {
   return (
-    <div className="w-full max-w-[260px] flex flex-col gap-5">
+    <div
+      data-testid="blog-sidebar"
+      className="w-full max-w-[340px] min-[1440px]:max-w-[260px] flex flex-col gap-4"
+    >
       {/* Share */}
       <SidebarShare />
 
@@ -362,8 +365,12 @@ export default function BlogSidebar() {
       {/* Dashed divider */}
       <hr className="border-0 border-t-2 border-dashed border-gray-300" />
 
-      {/* Newsletter + lead capture */}
-      <SubscribeNewsletter />
+      {/* Newsletter + lead capture — only the compact newsletter card sticks on
+          wide viewports so Name, Email, Company Name, and Subscribe stay fully
+          visible in-viewport with zero inner scroll. */}
+      <div className="min-[1440px]:sticky min-[1440px]:top-24">
+        <SubscribeNewsletter />
+      </div>
     </div>
   );
 }
