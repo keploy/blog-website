@@ -26,8 +26,9 @@ export const ORG_ID = `${MAIN_SITE_URL}/#organization`;
 // `isPartOf`, WebSite as the home node plus every search page's `isPartOf` —
 // so without a shared @id a crawler sees one anonymous copy per page instead
 // of one blog and one site.
-export const BLOG_ID = `${SITE_URL}/#blog`;
-export const WEBSITE_ID = `${SITE_URL}/#website`;
+// No slash before the fragment: keploy.io/blog/ 308s to keploy.io/blog.
+export const BLOG_ID = `${SITE_URL}#blog`;
+export const WEBSITE_ID = `${SITE_URL}#website`;
 // Stable @id for the Keploy product as a SoftwareApplication entity. Emitted
 // once as a global node (pages/_document.tsx) and referenced by @id from every
 // article's `mentions`, so AI/search engines resolve "Keploy" to one known
