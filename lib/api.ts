@@ -612,6 +612,14 @@ export async function getAllAuthors() {
         posts(first: 50, after: $after) {
           edges {
             node {
+              slug
+              categories {
+                edges {
+                  node {
+                    name
+                  }
+                }
+              }
               ppmaAuthorName
               ppmaAuthorImage
               author {

@@ -21,6 +21,7 @@ import {
 } from "../../lib/structured-data";
 import { extractAuthorBox } from "../../lib/author-box";
 import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { normalizeContentLinks, withFinalPostUrls } from "../../lib/normalize-content-links";
 
 export default function AuthorPage({ preview, filteredPosts, content }) {
   if (!filteredPosts || filteredPosts.length === 0) {
@@ -211,6 +212,8 @@ export const getStaticProps: GetStaticProps = async ({
     }
   }
 
+  filteredPosts = withFinalPostUrls(filteredPosts);
+
   // Return a proper 404 instead of rendering a page with empty content (soft 404)
   if (!filteredPosts.length) {
     return {
@@ -223,7 +226,9 @@ export const getStaticProps: GetStaticProps = async ({
   const postId = filteredPosts[0]?.node?.postId;
   if (postId) {
     try {
-      content = await getContent(postId);
+      // Raw post HTML (only the author box is read from it) ships in the page
+      // data, so its WordPress author-archive link is rewritten like a post's.
+      content = normalizeContentLinks(await getContent(postId));
     } catch (error) {
       console.error(`authors/[slug] failed to fetch content for postId ${postId}:`, error);
     }

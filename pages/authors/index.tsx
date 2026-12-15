@@ -9,6 +9,7 @@ import { Post } from "../../types/post";
 import { getBreadcrumbListSchema, getCollectionPageSchema, SITE_URL } from "../../lib/structured-data";
 import { sanitizeAuthorSlug } from "../../utils/sanitizeAuthorSlug";
 import { REVALIDATE_CONTENT } from "../../lib/isr";
+import { withFinalPostUrls } from "../../lib/normalize-content-links";
 import Head from "next/head";
 import { buildPageTitle } from "../../utils/seo";
 
@@ -91,7 +92,9 @@ export default function Authors({
 }
 
 export const getStaticProps: GetStaticProps = async ({ preview = false }) => {
-  const AllAuthors = await getAllAuthors();
+  const allAuthors = await getAllAuthors();
+  // An author whose only posts redirect elsewhere has no author page (it 404s).
+  const AllAuthors = { ...allAuthors, edges: withFinalPostUrls(allAuthors?.edges || []) };
   return {
     props: { AllAuthors, preview },
     revalidate: REVALIDATE_CONTENT,

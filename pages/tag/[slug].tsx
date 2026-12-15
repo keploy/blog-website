@@ -9,6 +9,7 @@ import TagsStories from "../../components/TagsStories";
 import { useRouter } from "next/router";
 import { getBreadcrumbListSchema, getCollectionPageSchema, SITE_URL } from "../../lib/structured-data";
 import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { withFinalPostUrls } from "../../lib/normalize-content-links";
 import { buildPageTitle } from "../../utils/seo";
 export default function PostByTags({ postsByTags, preview, tagSlug: tagSlugProp }) {
   const posts = postsByTags?.edges || [];
@@ -98,9 +99,10 @@ export const getStaticProps: GetStaticProps = async ({
 
   try {
     const postsByTags = await getAllPostsFromTags(slug.toString(), preview);
+    const edges = withFinalPostUrls(postsByTags?.edges || []);
 
     return {
-      props: { postsByTags: postsByTags || { edges: [] }, preview, tagSlug: slug },
+      props: { postsByTags: { ...(postsByTags || {}), edges }, preview, tagSlug: slug },
       revalidate: REVALIDATE_CONTENT,
     };
   } catch (error) {

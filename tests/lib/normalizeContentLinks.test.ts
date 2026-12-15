@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   normalizeContentLinks,
   normalizeKeployHref,
+  withFinalPostUrls,
 } from "../../lib/normalize-content-links";
 
 const B = "https://keploy.io/blog";
@@ -185,4 +186,44 @@ test("trailing junk and linkedin trk params are dropped from blog links", () => 
     `${B}/community/best-browser-for-mac-in-2025`,
   );
   assert.equal(normalizeKeployHref("https://keploy.io/blog/community/x?a=b%20c"), "https://keploy.io/blog/community/x?a=b%20c");
+});
+
+test("wordpress author archive links point at the blog author page", () => {
+  const html =
+    '<a href="https://wp.keploy.io/author/sancharini/" rel="author" title="Sancharini Panda" class="author url fn">Sancharini Panda</a>';
+  assert.equal(
+    normalizeContentLinks(html),
+    '<a href="https://keploy.io/blog/authors/sancharini-panda" rel="author" title="Sancharini Panda" class="author url fn">Sancharini Panda</a>',
+  );
+  const noTitle = '<a href="https://wp.keploy.io/author/sancharini/">x</a>';
+  assert.equal(normalizeContentLinks(noTitle), noTitle);
+});
+
+test("listings drop redirected duplicates and follow category moves", () => {
+  const edge = (slug: string, cat: string) => ({ node: { slug, categories: { edges: [{ node: { name: cat } }] } } });
+  const out = withFinalPostUrls([
+    edge("what-is-unit-testing", "community"),
+    edge("regression-testing-tools-rankings-2025", "community"),
+    edge("gemini-pro-vs-openai-benchmark-ai-for-software-testing", "community"),
+  ]);
+  assert.equal(withFinalPostUrls([{ node: { ppmaAuthorName: "A" } }]).length, 1);
+  assert.deepEqual(
+    out.map(({ node }) => `${node.categories.edges[0].node.name}/${node.slug}`),
+    ["community/what-is-unit-testing", "technology/gemini-pro-vs-openai-benchmark-ai-for-software-testing"],
+  );
+});
+
+test("stray quotes, empty queries and beehiiv ids are dropped from blog links", () => {
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/ai-testing-tools&quot;"),
+    `${B}/community/ai-testing-tools`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/why-developers-should-care-about-uat?"),
+    `${B}/community/why-developers-should-care-about-uat`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/podman-vs-docker?_bhlid=f1bd5de9b95a0e0ee6884ba8ac5eade6c469d061"),
+    `${B}/community/podman-vs-docker`,
+  );
 });

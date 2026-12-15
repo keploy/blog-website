@@ -1,6 +1,7 @@
 import { blogRedirects } from "../config/blog-redirects";
 import { slugRedirects } from "../config/redirect";
 import vercelConfig from "../vercel.json";
+import { sanitizeAuthorSlug } from "../utils/sanitizeAuthorSlug";
 
 // WordPress post bodies carry hand-typed internal links that 404 or hop
 // through a redirect (trailing slashes, doubled slashes, scheme-less
@@ -54,7 +55,7 @@ const renamedPaths: Map<string, string> = (() => {
   return map;
 })();
 
-function resolveRenamedPath(path: string): string {
+export function resolveRenamedPath(path: string): string {
   let current = path;
   for (let i = 0; i < MAX_REDIRECT_HOPS; i++) {
     const next = renamedPaths.get(current);
@@ -62,6 +63,39 @@ function resolveRenamedPath(path: string): string {
     current = next;
   }
   return current;
+}
+
+// Listing pages link /<category>/<slug> straight from WordPress, so a published
+// post whose URL redirects (an old duplicate, or a post filed under the wrong
+// category) is linked through a 308. Drop the duplicates and point category
+// moves at the category the post is served from.
+export function withFinalPostUrls<T extends { node?: any }>(edges: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const edge of edges || []) {
+    const node = edge?.node;
+    // Without a slug there is no URL to check (or to link); keep the edge.
+    if (!node?.slug) {
+      out.push(edge);
+      continue;
+    }
+    const category =
+      node.categories?.edges?.[0]?.node?.name === "community" ? "community" : "technology";
+    const finalPath = resolveRenamedPath(`${BLOG_PREFIX}/${category}/${node.slug}`);
+    const match = finalPath.match(/^\/blog\/(community|technology)\/([^/]+)$/);
+    if (!match || match[2] !== node.slug) continue;
+    if (seen.has(finalPath)) continue;
+    seen.add(finalPath);
+    if (match[1] === category) {
+      out.push(edge);
+    } else {
+      out.push({
+        ...edge,
+        node: { ...node, categories: { edges: [{ node: { name: match[1] } }] } },
+      });
+    }
+  }
+  return out;
 }
 
 export function normalizeKeployHref(href: string): string {
@@ -118,7 +152,9 @@ export function normalizeKeployHref(href: string): string {
 
   const path = url.pathname;
   if (path === BLOG_PREFIX || path.startsWith(`${BLOG_PREFIX}/`)) {
-    const cleaned = path.replace(/\/{2,}/g, "/").replace(/[/:*)\]]+$/, "");
+    const cleaned = path
+      .replace(/\/{2,}/g, "/")
+      .replace(/(?:&quot;|%22|[/:*)\]])+$/, "");
     url.pathname = resolveRenamedPath(cleaned || BLOG_PREFIX);
   }
 
@@ -127,10 +163,24 @@ export function normalizeKeployHref(href: string): string {
   }
   // LinkedIn's share tracking, copied along with the link.
   if (url.searchParams.has("trk")) url.searchParams.delete("trk");
+  // Newsletter (beehiiv) click tracking, copied along with the link.
+  if (url.searchParams.has("_bhlid")) url.searchParams.delete("_bhlid");
+  // A bare "?" is a different URL to a crawler.
+  if (url.search === "" && url.href.includes("?")) url.search = "";
 
   const after = url.toString();
   if (after === before && !schemeless) return href;
   return hadEncodedAmp ? after.replace(/&/g, "&amp;") : after;
+}
+
+// The PublishPress author box links the WordPress author archive
+// (wp.keploy.io/author/<user>/), a noindexed backend page. Point it at the
+// blog author page for the byline in the link's title instead.
+function wpAuthorHref(href: string, tag: string): string | null {
+  if (!/^https?:\/\/wp\.keploy\.io\/author\//i.test(href.trim())) return null;
+  const title = tag.match(/\stitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const slug = sanitizeAuthorSlug((title?.[1] ?? title?.[2] ?? "").trim());
+  return slug ? `https://keploy.io${BLOG_PREFIX}/authors/${slug}` : null;
 }
 
 // Rewrites the href of every <a> tag in a post body. Same `[^>]*` tag match as
@@ -142,7 +192,7 @@ export function normalizeContentLinks(html: string): string {
       /(\shref\s*=\s*)(?:"([^"]*)"|'([^']*)')/i,
       (match, prefix: string, dq?: string, sq?: string) => {
         const value = dq ?? sq ?? "";
-        const next = normalizeKeployHref(value);
+        const next = wpAuthorHref(value, tag) ?? normalizeKeployHref(value);
         if (next === value) return match;
         const quote = dq !== undefined ? '"' : "'";
         return `${prefix}${quote}${next}${quote}`;
