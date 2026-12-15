@@ -325,6 +325,21 @@ const blogRedirects = [
     destination: '/community/rest-assured-alternatives-for-api-testing',
     permanent: true,
   },
+  {
+    source: '/community/optimized-management-of-configuration-files-on-aws-s3-strategies-and-best-practices',
+    destination: '/community/manage-config-files-on-aws-s3',
+    permanent: true,
+  },
+  {
+    source: '/community/ebpf-service-mesh-and-sidecar',
+    destination: '/community/what-is-service-mesh',
+    permanent: true,
+  },
+  {
+    source: '/community/cypress-vs-selenium-which-testing-tool-is-right-for-',
+    destination: '/community/cypress-vs-selenium-which-testing-tool-is-right-for-you',
+    permanent: true,
+  },
 ]
 
 module.exports = { blogRedirects }
