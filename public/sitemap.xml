@@ -2421,6 +2421,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/performance-testing-in-ci-cd</loc>
+    <lastmod>2026-12-05</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/l11-featured-performance-testing-ci-cd.webp</image:loc>
+      <image:title>Performance testing in CI/CD: pull request, API tests, performance smoke test and merge, all passing</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/performance-testing-vs-load-testing-vs-stress-testing</loc>
     <lastmod>2026-12-05</lastmod>
     <priority>0.70</priority>
