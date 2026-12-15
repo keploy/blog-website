@@ -129,6 +129,15 @@ export default defineConfig({
         // ingest stub (tests/mock-server.js), as production posts to api.keploy.io.
         NEXT_PUBLIC_KEPLOY_UI_CAPTURE_API_KEY: 'kep_e2e_ingest_stub',
         NEXT_PUBLIC_KEPLOY_UI_CAPTURE_ENDPOINT: UI_CAPTURE_INGEST_URL,
+        // Point newsletter at the mock server's legacy /query URL so E2E proves
+        // both the automatic /query -> /public/newsletter rewrite AND real
+        // cross-origin CORS (http://localhost:3000 -> http://localhost:4000).
+        NEXT_PUBLIC_NEWS_LETTER_SUBSCRIPTION_URL: new URL('/query', GRAPHQL_API_URL).href,
+        // Keep /blog-mql and reCAPTCHA Enterprise script local to mock-server.js
+        // so E2E tests (including the no-route CORS test) never hit production
+        // telemetry.keploy.io or Google during CI runs.
+        NEXT_PUBLIC_TELEMETRY_URL: new URL('/', GRAPHQL_API_URL).origin,
+        NEXT_PUBLIC_RECAPTCHA_SCRIPT_URL: new URL('/recaptcha/enterprise.js', GRAPHQL_API_URL).href,
       },
     },
   ],
