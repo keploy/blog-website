@@ -738,13 +738,72 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
         }
       );
 
-      assert.equal(captured.length, 4);
+      // 5. Fail-closed region switch for EEA/unknown visitor (no opt_out cookie):
+      // unset, "", and "INVALID" all fail closed to EEA_UK_CH (marketingConsent: false);
+      // ONLY explicit "NONE" flips to default-on (marketingConsent: true, consentSource: "default").
+      const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+      try {
+        for (const badVal of [undefined, "", "INVALID", "EEA_UK_CH"]) {
+          if (badVal === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+          else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = badVal;
+          withMockBrowser(
+            {
+              cookie: "",
+              navigator: {},
+              windowProps: {},
+              fetchImpl: mockFetch,
+            },
+            () => {
+              sendBlogLead(sampleLead);
+            }
+          );
+        }
+
+        process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "NONE";
+        withMockBrowser(
+          {
+            cookie: "",
+            navigator: {},
+            windowProps: {},
+            fetchImpl: mockFetch,
+          },
+          () => {
+            sendBlogLead(sampleLead);
+          }
+        );
+      } finally {
+        if (prevRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+        else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = prevRegions;
+      }
+
+      assert.equal(captured.length, 9);
       for (const call of captured) {
         assert.equal(call.url, "https://telemetry.keploy.io/blog-mql");
         assert.notEqual(
           call.init?.credentials,
           "include",
           "blog-mql fetch MUST NEVER send credentials: include"
+        );
+        const parsed = JSON.parse(String(call.init?.body));
+        assert.equal(
+          typeof parsed.marketingConsent,
+          "boolean",
+          "marketingConsent must serialize as a real JSON boolean"
+        );
+        assert.equal(
+          typeof parsed.gpc,
+          "boolean",
+          "gpc must serialize as a real JSON boolean"
+        );
+        assert.equal(
+          typeof parsed.dnt,
+          "boolean",
+          "dnt must serialize as a real JSON boolean"
+        );
+        assert.equal(
+          typeof parsed.consentSource,
+          "string",
+          "consentSource must serialize as a JSON string"
         );
       }
 
@@ -771,6 +830,21 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       assert.equal(body4.consentSource, "default");
       assert.equal(body4.gpc, false);
       assert.equal(body4.dnt, true);
+
+      // Indices 4..7: unset, "", "INVALID", "EEA_UK_CH" -> fail closed (marketingConsent: false).
+      for (const idx of [4, 5, 6, 7]) {
+        const b = JSON.parse(String(captured[idx].init?.body));
+        assert.equal(b.marketingConsent, false);
+        assert.equal(b.consentSource, "default");
+        assert.equal(b.gpc, false);
+        assert.equal(b.dnt, false);
+      }
+      // Index 8: explicit "NONE" -> global default-on (marketingConsent: true, consentSource: "default").
+      const bodyNone = JSON.parse(String(captured[8].init?.body));
+      assert.equal(bodyNone.marketingConsent, true);
+      assert.equal(bodyNone.consentSource, "default");
+      assert.equal(bodyNone.gpc, false);
+      assert.equal(bodyNone.dnt, false);
     } finally {
       if (prevTelemetryUrl === undefined) delete process.env.NEXT_PUBLIC_TELEMETRY_URL;
       else process.env.NEXT_PUBLIC_TELEMETRY_URL = prevTelemetryUrl;
