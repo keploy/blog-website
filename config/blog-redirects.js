@@ -251,6 +251,16 @@ const blogRedirects = [
     destination: '/community/regression-testing-tools',
     permanent: true,
   },
+  {
+    source: '/community/understanding-the-different-levels-of-the-software-testing-pyramid',
+    destination: '/community/testing-pyramid',
+    permanent: true,
+  },
+  {
+    source: '/technology/understanding-the-different-levels-of-the-software-testing-pyramid',
+    destination: '/community/testing-pyramid',
+    permanent: true,
+  },
 ]
 
 module.exports = { blogRedirects }
