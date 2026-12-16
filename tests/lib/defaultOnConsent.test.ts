@@ -567,14 +567,13 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     consent.resetConsentMirrorGuardForTests();
   });
 
-  it("F3: fails closed on forward: failed, non-JSON 200, 200 missing forward, or error; retries merged refusal until forward: ok or none without fabricating grants", async () => {
+  it("F3: fails closed on forward: failed, invalid/non-JSON 200, or network error; writes fallback cookie + retries merged refusal until forward: ok or none", async () => {
     assert.equal(typeof consent.isConsentForwardPending, "function");
     consent.resetConsentMirrorGuardForTests();
 
-    const storage = makeStorage();
     const postBodies: unknown[] = [];
     const responses: Array<() => Promise<Response>> = [
-      // 1. Initial DNSS click sees 200 { forward: "failed" } -> sets pending flag.
+      // 1. Initial DNSS click sees 200 { forward: "failed" } -> sets pending flag AND writes fallback cookie.
       async () =>
         new Response(JSON.stringify({ forward: "failed" }), {
           status: 200,
@@ -595,122 +594,172 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       return next();
     }) as unknown as typeof fetch;
 
-    // Step 1: DNSS on device holding v1:a0m1f1 -> forward: "failed" persists pending flag.
-    await consent.applyDoNotSellOrShare({
-      storage,
-      cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m1f1",
-      fetchImpl: fakeFetch,
-    });
-    assert.equal(storage.getItem("keploy_consent_forward_pending_v1"), "1");
-    assert.deepEqual(postBodies, [{ analytics: false, marketing: false }]);
-
-    // Step 2: Next load re-POSTs ONLY the merged 0 bits (never functional: true) -> forward: "ok" clears flag.
-    consent.resetConsentMirrorGuardForTests();
-    const retried = await consent.mirrorLocalRefusalsToCookieOnce({
-      storage,
-      cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m0f1; keploy_do_not_sell_share=1",
-      fetchImpl: fakeFetch,
-    });
-    assert.equal(retried, true);
-    assert.equal(storage.getItem("keploy_consent_forward_pending_v1"), null);
-    assert.deepEqual(postBodies, [
-      { analytics: false, marketing: false },
-      { analytics: false, marketing: false },
-    ]);
-
-    // Step 3: Subsequent load does NOT re-POST once flag is cleared.
-    consent.resetConsentMirrorGuardForTests();
-    const thirdLoad = await consent.mirrorLocalRefusalsToCookieOnce({
-      storage,
-      cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m0f1; keploy_do_not_sell_share=1",
-      fetchImpl: fakeFetch,
-    });
-    assert.equal(thirdLoad, false);
-    assert.equal(postBodies.length, 2);
-
-    // Step 4: Fail-closed 200 without valid forward (BOTH non-JSON 200 AND 200 {} missing forward)
-    // counts as FAILED: keeps pending flag = "1" AND writes .keploy.io JS fallback cookie!
     await withMockBrowser(
       {
-        cookie: "keploy_consent_mode=opt_out",
+        cookie: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m1f1",
         hostname: "keploy.io",
         protocol: "https:",
       },
-      async ({ cookieWrites, storage: browserStorage }) => {
-        // 4a. 200 {} (missing forward) -> pending flag "1" + .keploy.io fallback cookie.
+      async ({ cookieWrites, storage }) => {
+        // Step 1: DNSS on device holding v1:a0m1f1 -> forward: "failed" persists pending flag
+        // AND writes .keploy.io JS fallback cookies (single fail-closed path).
         await consent.applyDoNotSellOrShare({
-          storage: browserStorage,
-          cookieHeader: "keploy_consent_mode=opt_out",
-          fetchImpl: (async () =>
-            new Response(JSON.stringify({}), {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            })) as unknown as typeof fetch,
+          storage,
+          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m1f1",
+          fetchImpl: fakeFetch,
         });
-        assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), "1");
+        assert.equal(storage.getItem("keploy_consent_forward_pending_v1"), "1");
+        assert.deepEqual(postBodies, [{ analytics: false, marketing: false }]);
         assert.ok(
           cookieWrites.some(
-            (c) => c.includes("keploy_consent_choice=v1:a-m0f-") && c.includes("Domain=.keploy.io")
+            (c) => c.includes("keploy_consent_choice=v1:a0m0f1") && c.includes("Domain=.keploy.io")
           ),
-          "200 {} missing forward must write .keploy.io JS fallback cookie"
+          "200 { forward: 'failed' } must write .keploy.io JS fallback cookie"
         );
         assert.ok(
           cookieWrites.some(
             (c) => c.includes("keploy_do_not_sell_share=1") && c.includes("Domain=.keploy.io")
-          )
-        );
-
-        // 4b. Non-JSON 200 (e.g. HTML response) -> pending flag stays "1" + .keploy.io fallback cookie.
-        cookieWrites.length = 0;
-        consent.resetConsentMirrorGuardForTests();
-        const retriedNonJson = await consent.mirrorLocalRefusalsToCookieOnce({
-          storage: browserStorage,
-          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
-          fetchImpl: (async () =>
-            new Response("<html>ok</html>", {
-              status: 200,
-              headers: { "Content-Type": "text/html" },
-            })) as unknown as typeof fetch,
-        });
-        assert.equal(retriedNonJson, true);
-        assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), "1");
-        assert.ok(
-          cookieWrites.some(
-            (c) => c.includes("keploy_consent_choice=v1:a-m0f-") && c.includes("Domain=.keploy.io")
           ),
-          "non-JSON 200 must write .keploy.io JS fallback cookie"
+          "200 { forward: 'failed' } must write .keploy.io DNSS fallback cookie"
         );
 
-        // 4c. Subsequent load receiving 200 { forward: "none" } clears pending flag and stops retrying.
+        // Step 2: Next load re-POSTs ONLY the merged 0 bits (never functional: true) -> forward: "ok" clears flag.
         consent.resetConsentMirrorGuardForTests();
-        let validCalls = 0;
-        const validFetch = (async () => {
-          validCalls += 1;
-          return new Response(JSON.stringify({ forward: "none" }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }) as unknown as typeof fetch;
-
-        const retriedValid = await consent.mirrorLocalRefusalsToCookieOnce({
-          storage: browserStorage,
-          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
-          fetchImpl: validFetch,
+        const retried = await consent.mirrorLocalRefusalsToCookieOnce({
+          storage,
+          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m0f1; keploy_do_not_sell_share=1",
+          fetchImpl: fakeFetch,
         });
-        assert.equal(retriedValid, true);
-        assert.equal(validCalls, 1);
-        assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), null);
+        assert.equal(retried, true);
+        assert.equal(storage.getItem("keploy_consent_forward_pending_v1"), null);
+        assert.deepEqual(postBodies, [
+          { analytics: false, marketing: false },
+          { analytics: false, marketing: false },
+        ]);
 
+        // Step 3: Subsequent load does NOT re-POST once flag is cleared.
         consent.resetConsentMirrorGuardForTests();
-        const afterValid = await consent.mirrorLocalRefusalsToCookieOnce({
-          storage: browserStorage,
-          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
-          fetchImpl: validFetch,
+        const thirdLoad = await consent.mirrorLocalRefusalsToCookieOnce({
+          storage,
+          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a0m0f1; keploy_do_not_sell_share=1",
+          fetchImpl: fakeFetch,
         });
-        assert.equal(afterValid, false);
-        assert.equal(validCalls, 1);
+        assert.equal(thirdLoad, false);
+        assert.equal(postBodies.length, 2);
       }
     );
+
+    // Step 4: Every other non-confirmed outcome (200 {}, non-JSON 200, 200 { forward: "bogus" },
+    // 200 null, AND network throw) takes the exact same fail-closed path:
+    // keeps pending flag = "1" AND writes .keploy.io JS fallback cookies!
+    const failClosedCases: Array<{
+      label: string;
+      fetchImpl: typeof fetch;
+    }> = [
+      {
+        label: "200 {} missing forward",
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })) as unknown as typeof fetch,
+      },
+      {
+        label: "non-JSON 200",
+        fetchImpl: (async () =>
+          new Response("<html>ok</html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          })) as unknown as typeof fetch,
+      },
+      {
+        label: '200 { forward: "bogus" }',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ forward: "bogus" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })) as unknown as typeof fetch,
+      },
+      {
+        label: "200 null",
+        fetchImpl: (async () =>
+          new Response("null", {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })) as unknown as typeof fetch,
+      },
+      {
+        label: "network error throw",
+        fetchImpl: (async () => {
+          throw new Error("offline");
+        }) as unknown as typeof fetch,
+      },
+    ];
+
+    for (const testCase of failClosedCases) {
+      await withMockBrowser(
+        {
+          cookie: "keploy_consent_mode=opt_out",
+          hostname: "keploy.io",
+          protocol: "https:",
+        },
+        async ({ cookieWrites, storage: browserStorage }) => {
+          await consent.applyDoNotSellOrShare({
+            storage: browserStorage,
+            cookieHeader: "keploy_consent_mode=opt_out",
+            fetchImpl: testCase.fetchImpl,
+          });
+          assert.equal(
+            browserStorage.getItem("keploy_consent_forward_pending_v1"),
+            "1",
+            `${testCase.label} must persist keploy_consent_forward_pending_v1="1"`
+          );
+          assert.ok(
+            cookieWrites.some(
+              (c) => c.includes("keploy_consent_choice=v1:a-m0f-") && c.includes("Domain=.keploy.io")
+            ),
+            `${testCase.label} must write .keploy.io keploy_consent_choice fallback cookie`
+          );
+          assert.ok(
+            cookieWrites.some(
+              (c) => c.includes("keploy_do_not_sell_share=1") && c.includes("Domain=.keploy.io")
+            ),
+            `${testCase.label} must write .keploy.io keploy_do_not_sell_share fallback cookie`
+          );
+
+          // Subsequent load receiving 200 { forward: "none" } clears pending flag and stops retrying.
+          consent.resetConsentMirrorGuardForTests();
+          let validCalls = 0;
+          const validFetch = (async () => {
+            validCalls += 1;
+            return new Response(JSON.stringify({ forward: "none" }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }) as unknown as typeof fetch;
+
+          const retriedValid = await consent.mirrorLocalRefusalsToCookieOnce({
+            storage: browserStorage,
+            cookieHeader:
+              "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
+            fetchImpl: validFetch,
+          });
+          assert.equal(retriedValid, true);
+          assert.equal(validCalls, 1);
+          assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), null);
+
+          consent.resetConsentMirrorGuardForTests();
+          const afterValid = await consent.mirrorLocalRefusalsToCookieOnce({
+            storage: browserStorage,
+            cookieHeader:
+              "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
+            fetchImpl: validFetch,
+          });
+          assert.equal(afterValid, false);
+          assert.equal(validCalls, 1);
+        }
+      );
+    }
     consent.resetConsentMirrorGuardForTests();
   });
 

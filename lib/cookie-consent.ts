@@ -875,8 +875,7 @@ export async function postConsentChoice(
     requestBody.functional === false;
 
   const fetchFn = options?.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
-  let serverPersisted = false;
-  let forwardStatus: ConsentForwardStatus = "failed";
+  let serverConfirmed = false;
   if (fetchFn) {
     try {
       const res = await fetchFn(CONSENT_CHOICE_ENDPOINT, {
@@ -888,26 +887,15 @@ export async function postConsentChoice(
       if (res.ok) {
         try {
           const data = (await res.json()) as { forward?: unknown } | null;
-          if (
-            data &&
-            (data.forward === "ok" || data.forward === "none" || data.forward === "failed")
-          ) {
-            serverPersisted = true;
-            forwardStatus = data.forward;
-          } else {
-            // Fail closed: a 200 lacking a valid forward value ("ok" | "none" | "failed")
-            // counts as failed -> persist pending retry flag AND write fallback cookie.
-            serverPersisted = false;
-            forwardStatus = "failed";
+          if (data && (data.forward === "ok" || data.forward === "none")) {
+            serverConfirmed = true;
           }
         } catch {
-          // Fail closed: non-JSON 200 counts as failed -> fallback cookie + pending retry flag.
-          serverPersisted = false;
-          forwardStatus = "failed";
+          serverConfirmed = false;
         }
       }
     } catch {
-      serverPersisted = false;
+      serverConfirmed = false;
     }
   }
 
@@ -915,18 +903,14 @@ export async function postConsentChoice(
   // (.keploy.io / .staging.keploy.io) AFTER fetch settles so there is never an
   // in-flight window where a refusal disappears, and on non-shared hosts
   // (localhost / preview) clear only before writing the host-only fallback so
-  // we never wipe the host-only Set-Cookie a 200 response just set.
+  // we never wipe the host-only Set-Cookie a confirmed 200 response just set.
   const sharedDomain = getSharedCookieDomain(options?.hostname);
   if (sharedDomain !== null) {
     clearHostOnlyConsentCookies({ secure: options?.secure });
   }
 
-  if (serverPersisted) {
-    if (hasAnyRefusal && forwardStatus === "failed") {
-      setConsentForwardPending(true, options?.storage);
-    } else {
-      setConsentForwardPending(false, options?.storage);
-    }
+  if (serverConfirmed) {
+    setConsentForwardPending(false, options?.storage);
   } else {
     if (sharedDomain === null) {
       clearHostOnlyConsentCookies({ secure: options?.secure });
@@ -1078,9 +1062,9 @@ export async function applyDoNotSellOrShare(options?: {
 /**
  * Single-shot on-mount mirror & F3 refusal-forward retry:
  * - If keploy_consent_forward_pending_v1 === "1" (previous refusal POST saw
- *   forward: "failed", non-2xx, or network error), re-POSTs ONLY the merged
- *   refusal (0) bits on subsequent loads until POST /consent-choice returns
- *   HTTP 200 with forward: "ok" | "none" (or missing forward).
+ *   forward: "failed", invalid/non-JSON 200, non-2xx, or network error),
+ *   re-POSTs ONLY the merged refusal (0) bits on subsequent loads until
+ *   POST /consent-choice returns HTTP 200 with forward: "ok" | "none".
  * - Otherwise, if localStorage["cookieConsent"] holds a refusal not yet
  *   reflected in keploy_consent_choice, fires POST /consent-choice ONCE and
  *   skips completely when the cookie already matches.
