@@ -1172,6 +1172,23 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
           `bad cookie (${badCookie}) must fail closed to opt_in`
         );
       }
+
+      // 7. Direct non-CloudFront hit (no x-amz-cf-id / Via CloudFront) with EEA x-vercel-ip-country: DE
+      // and incoming keploy_consent_mode=opt_out MUST NOT preserve opt_out — must overwrite to opt_in.
+      const directEeaRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog",
+        nextUrl: { pathname: "/blog", protocol: "https:" },
+        headers: new Headers({
+          "x-vercel-ip-country": "DE",
+          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
+        }),
+      } as never);
+      assert.equal(
+        directEeaRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+        "opt_in",
+        "direct non-CloudFront EEA hit must NOT preserve opt_out and must overwrite to opt_in"
+      );
     } finally {
       if (prevSecret === undefined) delete process.env.CLOUDFRONT_ORIGIN_SECRET;
       else process.env.CLOUDFRONT_ORIGIN_SECRET = prevSecret;

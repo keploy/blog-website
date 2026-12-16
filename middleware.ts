@@ -4,6 +4,7 @@ import {
   DNT_COOKIE,
   SEC_GPC_COOKIE,
   UPSTREAM_CONSENT_MODE_HEADER,
+  isCloudFrontProxiedRequest,
   readCookieValues,
   resolveConsentModeFromHeaders,
   resolveCookieOptInRegions,
@@ -85,6 +86,7 @@ export async function middleware(request: NextRequest) {
       // landing page instead of overwriting opt_out back to opt_in.
       if (
         !trustedCloudFront &&
+        isCloudFrontProxiedRequest(request.headers) &&
         resolveCookieOptInRegions() !== "NONE" &&
         incomingModeValues.length === 1 &&
         (incomingModeValues[0] === "opt_in" || incomingModeValues[0] === "opt_out")
