@@ -41,8 +41,8 @@ function buildCookieCategories(optInRegions: CookieOptInRegions): readonly Cooki
       tools: [
         "Consent preference storage — remembers your selected cookie preferences across keploy.io",
         optInRegions === "EEA_UK_CH"
-          ? "keploy_consent_mode (session cookie) — records whether opt-in or opt-out defaults apply to your visit"
-          : "keploy_consent_mode (session cookie) — records the consent mode for your visit",
+          ? "Consent mode (session cookie) — records whether opt-in or opt-out defaults apply to your visit"
+          : "Consent mode (session cookie) — records the consent defaults for your visit",
       ],
       isNecessary: true,
     },

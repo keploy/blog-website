@@ -1078,6 +1078,7 @@ describe("PR 4 default-on tracking, GPC (DNT ignored), DNSS bit-merge & blog-mql
       "cookieConsent",
       "cookie_notice_dismissed_v1",
       "keploy_consent_forward_pending_v1",
+      "keploy_consent_mode",
       "Do Not Track",
       "isDoNotTrackEnabled",
     ]) {
@@ -1092,14 +1093,22 @@ describe("PR 4 default-on tracking, GPC (DNT ignored), DNSS bit-merge & blog-mql
       "CookieBanner.tsx must gate EEA/UK/CH opt-in copy behind optInRegions === 'EEA_UK_CH'"
     );
     assert.ok(
-      bannerSrc.includes("records the consent mode for your visit"),
-      "CookieBanner.tsx must use neutral consent mode wording under default NONE"
+      bannerSrc.includes(
+        "Consent mode (session cookie) — records the consent defaults for your visit"
+      ),
+      "CookieBanner.tsx must use neutral consent defaults wording under default NONE"
+    );
+    assert.ok(
+      bannerSrc.includes(
+        "Consent mode (session cookie) — records whether opt-in or opt-out defaults apply to your visit"
+      ),
+      "CookieBanner.tsx must keep neutral EEA/UK/CH consent mode wording behind EEA_UK_CH"
     );
 
     const capturePath = path.resolve(process.cwd(), "components/KeployUICapture.tsx");
     const captureSrc = fs.readFileSync(capturePath, "utf8");
     assert.ok(
-      captureSrc.includes("honorPrivacySignals: false"),
+      /^\s*honorPrivacySignals:\s*false,/m.test(captureSrc),
       "KeployUICapture.tsx must pass honorPrivacySignals: false so SDK does not block on DNT"
     );
     assert.ok(

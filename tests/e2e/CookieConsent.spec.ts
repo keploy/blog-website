@@ -98,7 +98,7 @@ async function assertPreferencesModalDisclosures(page: Page): Promise<void> {
   const modalText = await dialog.innerText();
   for (const expectedText of [
     "Your preferences apply across keploy.io",
-    "keploy_consent_mode (session cookie) — records the consent mode for your visit",
+    "Consent mode (session cookie) — records the consent defaults for your visit",
     "Google Analytics — website traffic and event measurement",
     "Microsoft Clarity — session heatmaps and interaction analytics",
     "Convert",
@@ -124,6 +124,7 @@ async function assertPreferencesModalDisclosures(page: Page): Promise<void> {
     "cookieConsent",
     "cookie_notice_dismissed_v1",
     "keploy_consent_forward_pending_v1",
+    "keploy_consent_mode",
     "In the European Economic Area, the United Kingdom, and Switzerland",
     "records whether opt-in or opt-out defaults apply to your visit",
     "Do Not Track",
