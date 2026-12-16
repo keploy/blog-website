@@ -168,8 +168,15 @@ test.describe('SEO and Meta Tags Configuration', () => {
     });
 
     test('AI referral tracker should push event to dataLayer on UTM-attributed landing', async ({ page, baseURL }) => {
+        const own = new Set([new URL(baseURL!).hostname, 'localhost', '127.0.0.1']);
+        await page.route(
+            (url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && !own.has(url.hostname),
+            (route) => route.abort(),
+        );
+        await page.setExtraHTTPHeaders({ 'x-vercel-ip-country': 'US' });
         await page.goto(`${baseURL!}/?utm_source=chatgpt`);
 
+        expect(await page.evaluate(() => document.cookie)).toContain('keploy_consent_mode=opt_out');
         await page.waitForFunction(() => {
             const dl = (window as any).dataLayer || [];
             return dl.some((e: any) =>
@@ -177,5 +184,22 @@ test.describe('SEO and Meta Tags Configuration', () => {
                 e?.event === 'ai_referral'
             );
         }, { timeout: 10000 });
+    });
+
+    test('AI referral tracker should not push event to dataLayer before consent in opt-in mode', async ({ page, baseURL }) => {
+        await page.setExtraHTTPHeaders({ 'x-vercel-ip-country': 'DE' });
+        await page.goto(`${baseURL!}/?utm_source=chatgpt`, { waitUntil: 'load' });
+        expect(await page.evaluate(() => document.cookie)).toContain('keploy_consent_mode=opt_in');
+        await expect(page.getByTestId('cookie-banner')).toBeVisible();
+        await page.waitForTimeout(1500);
+
+        const hasAiReferral = await page.evaluate(() => {
+            const dl = (window as any).dataLayer || [];
+            return dl.some((e: any) =>
+                (e?.[0] === 'event' && e?.[1] === 'ai_referral') ||
+                e?.event === 'ai_referral'
+            );
+        });
+        expect(hasAiReferral).toBe(false);
     });
 });
