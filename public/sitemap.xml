@@ -2243,6 +2243,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/migration-testing</loc>
+    <lastmod>2026-12-09</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/migration-testing.webp</image:loc>
+      <image:title>Migration Testing: Types, Strategy, Checklist &amp; Tools</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/mock-server</loc>
     <lastmod>2026-11-13</lastmod>
     <priority>0.70</priority>
