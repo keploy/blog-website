@@ -649,13 +649,21 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       }
     );
 
-    // Step 4: Every other non-confirmed outcome (200 {}, non-JSON 200, 200 { forward: "bogus" },
-    // 200 null, AND network throw) takes the exact same fail-closed path:
-    // keeps pending flag = "1" AND writes .keploy.io JS fallback cookies!
+    // Step 4: Every non-confirmed outcome (200 { forward: "failed" }, 200 {}, non-JSON 200,
+    // 200 { forward: "bogus" }, 200 null, AND network throw) takes the exact same fail-closed path:
+    // keeps pending flag = "1" AND writes .keploy.io JS fallback cookies on both initial POST and retry!
     const failClosedCases: Array<{
       label: string;
       fetchImpl: typeof fetch;
     }> = [
+      {
+        label: '200 { forward: "failed" }',
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ forward: "failed" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })) as unknown as typeof fetch,
+      },
       {
         label: "200 {} missing forward",
         fetchImpl: (async () =>
@@ -725,6 +733,35 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
               (c) => c.includes("keploy_do_not_sell_share=1") && c.includes("Domain=.keploy.io")
             ),
             `${testCase.label} must write .keploy.io keploy_do_not_sell_share fallback cookie`
+          );
+
+          // Retry via mirrorLocalRefusalsToCookieOnce with the same failing response must keep
+          // pending flag = "1" AND re-write the .keploy.io fallback cookies (kills RETRY_CLEARS_pending).
+          consent.resetConsentMirrorGuardForTests();
+          cookieWrites.length = 0;
+          const retriedFail = await consent.mirrorLocalRefusalsToCookieOnce({
+            storage: browserStorage,
+            cookieHeader:
+              "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
+            fetchImpl: testCase.fetchImpl,
+          });
+          assert.equal(retriedFail, true, `${testCase.label} retry must attempt POST`);
+          assert.equal(
+            browserStorage.getItem("keploy_consent_forward_pending_v1"),
+            "1",
+            `${testCase.label} retry must keep keploy_consent_forward_pending_v1="1"`
+          );
+          assert.ok(
+            cookieWrites.some(
+              (c) => c.includes("keploy_consent_choice=v1:a-m0f-") && c.includes("Domain=.keploy.io")
+            ),
+            `${testCase.label} retry must write .keploy.io keploy_consent_choice fallback cookie`
+          );
+          assert.ok(
+            cookieWrites.some(
+              (c) => c.includes("keploy_do_not_sell_share=1") && c.includes("Domain=.keploy.io")
+            ),
+            `${testCase.label} retry must write .keploy.io keploy_do_not_sell_share fallback cookie`
           );
 
           // Subsequent load receiving 200 { forward: "none" } clears pending flag and stops retrying.

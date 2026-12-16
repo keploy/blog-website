@@ -25,7 +25,6 @@ export type OptionalConsentCategory = "analytics" | "marketing" | "functional";
 export type ConsentCategory = "necessary" | OptionalConsentCategory;
 export type MarketingOptOutSignal = "gpc" | "dnt" | "dnss" | null;
 export type ConsentSource = "choice" | "default";
-export type ConsentForwardStatus = "ok" | "failed" | "none";
 
 export interface OptionalConsentChoices {
   analytics: boolean;
