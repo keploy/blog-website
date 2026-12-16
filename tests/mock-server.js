@@ -11,6 +11,9 @@ const zlib = require('zlib');
 const uiCaptureBatches = [];
 /** Sessions whose first batch came from a marked browser: all their batches are kept. */
 const uiCaptureSessions = new Set();
+/** Real cross-origin OPTIONS/POST requests received on /public/newsletter. */
+const newsletterRequests = [];
+const NEWSLETTER_ALLOWED_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
 const PORT = 4000;
 const MOCK_SERVER_DEBUG = process.env.MOCK_SERVER_DEBUG === 'true';
 
@@ -278,6 +281,68 @@ function handleGraphQL(body) {
 }
 
 const server = http.createServer((req, res) => {
+
+    // Strict mirror of api-server's non-credentialed PublicNewsletterCORS:
+    // exact Origin echo (never '*'), NO Access-Control-Allow-Credentials, and
+    // ONLY Content-Type in Access-Control-Allow-Headers.
+    if (req.url === '/public/newsletter/_received') {
+        if (req.method === 'DELETE') {
+            newsletterRequests.length = 0;
+            res.writeHead(204);
+            res.end();
+            return;
+        }
+        if (req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(newsletterRequests));
+            return;
+        }
+    }
+    if (req.url === '/public/newsletter') {
+        const origin = req.headers.origin || '';
+        const allowedOrigin = NEWSLETTER_ALLOWED_ORIGINS.has(origin) ? origin : '';
+        res.setHeader('Vary', 'Origin');
+        if (req.method === 'OPTIONS') {
+            newsletterRequests.push({
+                method: 'OPTIONS',
+                headers: { ...req.headers },
+                hasCookie: Boolean(req.headers.cookie),
+            });
+            if (allowedOrigin) {
+                res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+                res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+                res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+            }
+            res.writeHead(200);
+            res.end();
+            return;
+        }
+        if (req.method === 'POST') {
+            const chunks = [];
+            req.on('data', (chunk) => chunks.push(chunk));
+            req.on('end', () => {
+                let body = {};
+                try {
+                    body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+                } catch {}
+                newsletterRequests.push({
+                    method: 'POST',
+                    headers: { ...req.headers },
+                    hasCookie: Boolean(req.headers.cookie),
+                    body,
+                });
+                if (!allowedOrigin) {
+                    res.writeHead(403, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'forbidden origin' }));
+                    return;
+                }
+                res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ subscribed: true }));
+            });
+            return;
+        }
+    }
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
