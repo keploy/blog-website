@@ -287,21 +287,21 @@ describe("blog-website cookie-consent core", () => {
 });
 
 describe("blog-website middleware consent cookie handling", () => {
-  it("enforces single writer rule, no-store on Set-Cookie, verified CloudFront geo, and standalone GPC/DNT mirroring", async () => {
+  it("enforces global default-on (NONE), single writer rule, no-store on Set-Cookie/GPC/DNT, and dormant EEA_UK_CH geo hook", async () => {
     const prevSecret = process.env.CLOUDFRONT_ORIGIN_SECRET;
     const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     process.env.CLOUDFRONT_ORIGIN_SECRET = "unit-test-origin-secret";
     try {
-      // Standalone DE hit writes opt_in + private, no-store.
-      const deReq = new NextRequest("https://keploy.io/blog", {
+      // Default (unset -> NONE): standalone DE hit writes opt_out + private, no-store.
+      const defaultDeReq = new NextRequest("https://keploy.io/blog", {
         headers: { "x-vercel-ip-country": "DE" },
       });
-      assert.equal(isNextDataRequest(deReq), false);
-      const deRes = await middleware(deReq);
-      assert.equal(deRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+      assert.equal(isNextDataRequest(defaultDeReq), false);
+      const defaultDeRes = await middleware(defaultDeReq);
+      assert.equal(defaultDeRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_out");
       assert.equal(
-        deRes.headers.get("cache-control"),
+        defaultDeRes.headers.get("cache-control"),
         "private, no-store, no-cache, must-revalidate"
       );
 
@@ -329,6 +329,35 @@ describe("blog-website middleware consent cookie handling", () => {
       assert.equal(returningUsRes.headers.get("set-cookie"), null);
       assert.equal(returningUsRes.headers.get("cache-control"), null);
 
+      // Standalone Sec-GPC / DNT headers mirror to cookies and force no-store.
+      const privacyReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-vercel-ip-country": "US",
+          "sec-gpc": "1",
+          dnt: "1",
+        },
+      });
+      const privacyRes = await middleware(privacyReq);
+      assert.equal(privacyRes.cookies.get(SEC_GPC_COOKIE)?.value, "1");
+      assert.equal(privacyRes.cookies.get(DNT_COOKIE)?.value, "1");
+      assert.equal(
+        privacyRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
+
+      // Dormant EEA_UK_CH hook: enforces regional opt_in + verified CloudFront geo.
+      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
+
+      const deReq = new NextRequest("https://keploy.io/blog", {
+        headers: { "x-vercel-ip-country": "DE" },
+      });
+      const deRes = await middleware(deReq);
+      assert.equal(deRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+      assert.equal(
+        deRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
+
       // Standalone fresh US hit writes opt_out + private, no-store.
       const usReq = new NextRequest("https://keploy.io/blog", {
         headers: { "x-vercel-ip-country": "US" },
@@ -351,7 +380,7 @@ describe("blog-website middleware consent cookie handling", () => {
       const cfVerifiedDeRes = await middleware(cfVerifiedDeReq);
       assert.equal(cfVerifiedDeRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
 
-      // Unverified CloudFront-Viewer-Country is ignored.
+      // Unverified CloudFront-Viewer-Country is ignored and fails closed to opt_in.
       const cfSpoofedUsReq = new NextRequest("https://keploy.io/blog", {
         headers: {
           "x-keploy-origin-secret": "wrong-secret",
@@ -360,22 +389,6 @@ describe("blog-website middleware consent cookie handling", () => {
       });
       const cfSpoofedUsRes = await middleware(cfSpoofedUsReq);
       assert.equal(cfSpoofedUsRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
-
-      // Standalone Sec-GPC / DNT headers mirror to cookies and force no-store.
-      const privacyReq = new NextRequest("https://keploy.io/blog", {
-        headers: {
-          "x-vercel-ip-country": "US",
-          "sec-gpc": "1",
-          dnt: "1",
-        },
-      });
-      const privacyRes = await middleware(privacyReq);
-      assert.equal(privacyRes.cookies.get(SEC_GPC_COOKIE)?.value, "1");
-      assert.equal(privacyRes.cookies.get(DNT_COOKIE)?.value, "1");
-      assert.equal(
-        privacyRes.headers.get("cache-control"),
-        "private, no-store, no-cache, must-revalidate"
-      );
     } finally {
       if (prevSecret === undefined) delete process.env.CLOUDFRONT_ORIGIN_SECRET;
       else process.env.CLOUDFRONT_ORIGIN_SECRET = prevSecret;

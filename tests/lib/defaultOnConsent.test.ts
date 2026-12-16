@@ -137,42 +137,66 @@ function withMockBrowser<T>(
 }
 
 describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent", () => {
-  it("T1: NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS fails closed to EEA_UK_CH on unset, empty, or invalid; activates global opt_out ONLY on NONE", async () => {
+  it("T1: NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS defaults to NONE on unset/empty, supports dormant EEA_UK_CH hook, and fails closed on invalid non-empty values", async () => {
     assert.equal(typeof consent.resolveCookieOptInRegions, "function", "resolveCookieOptInRegions must exist");
+    assert.equal(consent.DEFAULT_COOKIE_OPT_IN_REGIONS, "NONE");
     const prev = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     try {
+      // Unset -> global default-on ("NONE") for every region including EU/EEA/UK/CH and unknown.
       delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
-      assert.equal(consent.resolveConsentMode(undefined), "opt_in");
+      assert.equal(consent.resolveCookieOptInRegions(), "NONE");
+      assert.equal(consent.resolveCookieOptInRegions(null), "NONE");
+      for (const code of ["DE", "FR", "GB", "CH", "US", undefined]) {
+        assert.equal(consent.resolveConsentMode(code), "opt_out", `unset env must resolve ${String(code)} to opt_out`);
+      }
+      assert.equal(consent.getClientConsentMode({ cookieHeader: "" }), "opt_out");
+      assert.equal(
+        consent.getClientConsentMode({ cookieHeader: `${consent.CONSENT_MODE_COOKIE}=opt_in` }),
+        "opt_in",
+        "explicit valid opt_in cookie must still be honored under default NONE"
+      );
 
+      // Empty string -> "NONE".
       process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "";
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
+      assert.equal(consent.resolveCookieOptInRegions(), "NONE");
+      assert.equal(consent.resolveCookieOptInRegions(""), "NONE");
+      assert.equal(consent.resolveConsentMode("DE"), "opt_out");
 
-      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "INVALID";
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
-
-      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "none";
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
-
-      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
-      assert.equal(consent.resolveConsentMode("US"), "opt_out");
-
+      // Explicit "NONE" -> "NONE".
       process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "NONE";
       assert.equal(consent.resolveCookieOptInRegions(), "NONE");
       assert.equal(consent.resolveConsentMode("DE"), "opt_out");
       assert.equal(consent.resolveConsentMode(undefined), "opt_out");
 
+      // Explicit dormant "EEA_UK_CH" hook -> EEA/UK/CH/unknown require opt_in, US gets opt_out.
+      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
+      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
+      for (const code of ["DE", "FR", "GB", "CH", undefined]) {
+        assert.equal(consent.resolveConsentMode(code), "opt_in", `EEA_UK_CH must resolve ${String(code)} to opt_in`);
+      }
+      assert.equal(consent.resolveConsentMode("US"), "opt_out");
+      assert.equal(consent.getClientConsentMode({ cookieHeader: "" }), "opt_in");
+
+      // Unexpected non-empty invalid strings fail closed to "EEA_UK_CH".
+      for (const bogus of ["BOGUS", "INVALID", "none", " NONE "]) {
+        assert.equal(consent.resolveCookieOptInRegions(bogus), "EEA_UK_CH");
+        process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = bogus;
+        assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
+        assert.equal(consent.resolveConsentMode("DE"), "opt_in");
+        assert.equal(consent.resolveConsentMode(undefined), "opt_in");
+      }
+
+      // Default unset env in middleware: EEA, unknown, and CloudFront all resolve to opt_out.
+      delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
       const deReq = new NextRequest("https://keploy.io/blog", {
         headers: { "x-vercel-ip-country": "DE" },
       });
       const deRes = await middleware(deReq);
       assert.equal(deRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_out");
+      assert.equal(
+        deRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
     } finally {
       if (prev === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
       else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = prev;
@@ -887,14 +911,14 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
         }
       );
 
-      // 5. Fail-closed region switch for EEA/unknown visitor (no opt_out cookie):
-      // unset, "", and "INVALID" all fail closed to EEA_UK_CH (marketingConsent: false);
-      // ONLY explicit "NONE" flips to default-on (marketingConsent: true, consentSource: "default").
+      // 5. Region switch for absent mode cookie:
+      // unset, "", and "NONE" default to global default-on (marketingConsent: true, consentSource: "default");
+      // explicit "EEA_UK_CH" and invalid non-empty "INVALID" fail closed (marketingConsent: false).
       const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
       try {
-        for (const badVal of [undefined, "", "INVALID", "EEA_UK_CH"]) {
-          if (badVal === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
-          else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = badVal;
+        for (const val of [undefined, "", "NONE", "INVALID", "EEA_UK_CH"]) {
+          if (val === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+          else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = val;
           withMockBrowser(
             {
               cookie: "",
@@ -907,19 +931,6 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
             }
           );
         }
-
-        process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "NONE";
-        withMockBrowser(
-          {
-            cookie: "",
-            navigator: {},
-            windowProps: {},
-            fetchImpl: mockFetch,
-          },
-          () => {
-            sendBlogLead(sampleLead);
-          }
-        );
       } finally {
         if (prevRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
         else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = prevRegions;
@@ -980,20 +991,22 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       assert.equal(body4.gpc, false);
       assert.equal(body4.dnt, true);
 
-      // Indices 4..7: unset, "", "INVALID", "EEA_UK_CH" -> fail closed (marketingConsent: false).
-      for (const idx of [4, 5, 6, 7]) {
+      // Indices 4..6: unset, "", "NONE" -> global default-on (marketingConsent: true, consentSource: "default").
+      for (const idx of [4, 5, 6]) {
+        const b = JSON.parse(String(captured[idx].init?.body));
+        assert.equal(b.marketingConsent, true);
+        assert.equal(b.consentSource, "default");
+        assert.equal(b.gpc, false);
+        assert.equal(b.dnt, false);
+      }
+      // Indices 7..8: "INVALID", "EEA_UK_CH" -> fail closed (marketingConsent: false).
+      for (const idx of [7, 8]) {
         const b = JSON.parse(String(captured[idx].init?.body));
         assert.equal(b.marketingConsent, false);
         assert.equal(b.consentSource, "default");
         assert.equal(b.gpc, false);
         assert.equal(b.dnt, false);
       }
-      // Index 8: explicit "NONE" -> global default-on (marketingConsent: true, consentSource: "default").
-      const bodyNone = JSON.parse(String(captured[8].init?.body));
-      assert.equal(bodyNone.marketingConsent, true);
-      assert.equal(bodyNone.consentSource, "default");
-      assert.equal(bodyNone.gpc, false);
-      assert.equal(bodyNone.dnt, false);
     } finally {
       if (prevTelemetryUrl === undefined) delete process.env.NEXT_PUBLIC_TELEMETRY_URL;
       else process.env.NEXT_PUBLIC_TELEMETRY_URL = prevTelemetryUrl;
@@ -1011,10 +1024,18 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     const prevWp = process.env.WORDPRESS_API_URL;
     const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     process.env.WORDPRESS_API_URL = "https://wp.keploy.io/graphql";
-    process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "BOGUS_VALUE";
     try {
-      delete require.cache[require.resolve(configPath)];
-      assert.throws(() => require(configPath), /NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS/);
+      for (const invalidVal of ["INVALID", "BOGUS_VALUE"]) {
+        process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = invalidVal;
+        delete require.cache[require.resolve(configPath)];
+        assert.throws(() => require(configPath), /NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS/);
+      }
+      for (const validVal of [undefined, "", "NONE", "EEA_UK_CH"]) {
+        if (validVal === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+        else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = validVal;
+        delete require.cache[require.resolve(configPath)];
+        assert.doesNotThrow(() => require(configPath));
+      }
     } finally {
       delete require.cache[require.resolve(configPath)];
       if (prevWp === undefined) delete process.env.WORDPRESS_API_URL;
@@ -1024,7 +1045,7 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     }
   });
 
-  it("CookieBanner public modal copy omits internal tracking/measurement IDs and storage keys", () => {
+  it("CookieBanner public modal copy omits internal tracking/measurement IDs and gates EEA opt-in copy behind EEA_UK_CH", () => {
     const bannerPath = path.resolve(process.cwd(), "components/CookieBanner.tsx");
     const bannerSrc = fs.readFileSync(bannerPath, "utf8");
     for (const forbidden of [
@@ -1044,6 +1065,10 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
         `CookieBanner.tsx must not expose internal tracking ID or storage key: ${forbidden}`
       );
     }
+    assert.ok(
+      bannerSrc.includes('resolveCookieOptInRegions() === "EEA_UK_CH"'),
+      "CookieBanner.tsx must gate EEA/UK/CH opt-in copy behind resolveCookieOptInRegions() === 'EEA_UK_CH'"
+    );
   });
 
   it("mergeConsentChoicePatch: non-live true NEVER turns a 0 refusal bit back into 1", () => {
@@ -1082,14 +1107,164 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     );
   });
 
-  it("ignores x-vercel-ip-country on CloudFront requests without trusted secret and preserves valid single keploy_consent_mode cookie", async () => {
+  it("global default-on (NONE) resolves all regions and CloudFront to opt_out, skips secret check on hot path, enforces strict literal cookies, and keeps dormant EEA_UK_CH hook fail-closed", async () => {
     const prevSecret = process.env.CLOUDFRONT_ORIGIN_SECRET;
     const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     process.env.CLOUDFRONT_ORIGIN_SECRET = "prod-cf-secret";
-    process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
+    delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     try {
-      // 1. CloudFront-proxied request without trusted secret (x-amz-cf-id or Via: CloudFront)
-      // ignores x-vercel-ip-country (CloudFront POP IP) and fails closed to null / opt_in.
+      // 1. Default (unset -> NONE): EEA (DE/FR/GB/CH), unknown, and CloudFront (x-amz-cf-id / Via)
+      // first-hit visitors ALL resolve to opt_out with no-store Cache-Control.
+      for (const tc of [
+        { label: "DE", headers: { "x-vercel-ip-country": "DE" } },
+        { label: "FR", headers: { "x-vercel-ip-country": "FR" } },
+        { label: "GB", headers: { "x-vercel-ip-country": "GB" } },
+        { label: "CH", headers: { "x-vercel-ip-country": "CH" } },
+        { label: "unknown", headers: {} },
+        { label: "CloudFront x-amz-cf-id + DE", headers: { "x-amz-cf-id": "cf-default-de", "x-vercel-ip-country": "DE" } },
+        {
+          label: "CloudFront Via + GB",
+          headers: { via: "2.0 d111111abcdef8.cloudfront.net (CloudFront)", "x-vercel-ip-country": "GB" },
+        },
+      ]) {
+        assert.equal(
+          consent.resolveConsentModeFromHeaders(new Headers(tc.headers), { trustedCloudFront: false }),
+          "opt_out",
+          `default NONE must resolve ${tc.label} to opt_out`
+        );
+        const res = await middleware({
+          method: "GET",
+          url: "https://keploy.io/blog",
+          nextUrl: { pathname: "/blog", protocol: "https:" },
+          headers: new Headers(tc.headers),
+        } as never);
+        assert.equal(
+          res.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+          "opt_out",
+          `default NONE middleware must set opt_out for ${tc.label}`
+        );
+        assert.equal(
+          res.headers.get("cache-control"),
+          "private, no-store, no-cache, must-revalidate",
+          `default NONE middleware must emit no-store on Set-Cookie for ${tc.label}`
+        );
+      }
+
+      // 2. Under default NONE, middleware skips hashing CLOUDFRONT_ORIGIN_SECRET on the hot path.
+      let digestCalls = 0;
+      const origDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+      const origSubtle = globalThis.crypto.subtle;
+      Object.defineProperty(globalThis.crypto, "subtle", {
+        configurable: true,
+        value: {
+          digest: (...args: Parameters<typeof origDigest>) => {
+            digestCalls += 1;
+            return origDigest(...args);
+          },
+        },
+      });
+      try {
+        const hotPathRes = await middleware({
+          method: "GET",
+          url: "https://keploy.io/blog",
+          nextUrl: { pathname: "/blog", protocol: "https:" },
+          headers: new Headers({
+            "x-keploy-origin-secret": "prod-cf-secret",
+            "x-amz-cf-id": "cf-hot-path",
+            "cloudfront-viewer-country": "DE",
+          }),
+        } as never);
+        assert.equal(hotPathRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_out");
+        assert.equal(digestCalls, 0, "default NONE hot path must skip origin-secret SHA-256 verification");
+      } finally {
+        Object.defineProperty(globalThis.crypto, "subtle", {
+          configurable: true,
+          value: origSubtle,
+        });
+      }
+
+      // 3. Under default NONE, strict literal cookie check overwrites quoted, percent-encoded,
+      // space-padded, duplicate (identical or conflicting), stale opt_in, and invalid cookies cleanly.
+      for (const badCookie of [
+        `${consent.CONSENT_MODE_COOKIE}="opt_out"`,
+        `${consent.CONSENT_MODE_COOKIE}=%6Fpt_out`,
+        `${consent.CONSENT_MODE_COOKIE}= opt_out `,
+        `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.CONSENT_MODE_COOKIE}=opt_out`,
+        `${consent.CONSENT_MODE_COOKIE}=opt_in; ${consent.CONSENT_MODE_COOKIE}=opt_out`,
+        `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.CONSENT_MODE_COOKIE}=opt_in`,
+        `${consent.CONSENT_MODE_COOKIE}=opt_in`,
+        `${consent.CONSENT_MODE_COOKIE}=invalid`,
+      ]) {
+        const res = await middleware({
+          method: "GET",
+          url: "https://keploy.io/blog",
+          nextUrl: { pathname: "/blog", protocol: "https:" },
+          headers: new Headers({
+            "x-amz-cf-id": "cf-default-bad-cookie",
+            "x-vercel-ip-country": "DE",
+            cookie: badCookie,
+          }),
+        } as never);
+        assert.equal(
+          res.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+          "opt_out",
+          `bad/stale cookie (${badCookie}) must be overwritten cleanly to opt_out under default NONE`
+        );
+        assert.equal(
+          res.headers.get("cache-control"),
+          "private, no-store, no-cache, must-revalidate",
+          `overwrite for (${badCookie}) must set no-store Cache-Control`
+        );
+      }
+
+      // parseConsentModeCookie strictly rejects quoted, percent-encoded, padded, and conflicting cookies.
+      assert.equal(consent.parseConsentModeCookie(`${consent.CONSENT_MODE_COOKIE}="opt_out"`), "opt_in");
+      assert.equal(consent.parseConsentModeCookie(`${consent.CONSENT_MODE_COOKIE}=%6Fpt_out`), "opt_in");
+      assert.equal(consent.parseConsentModeCookie(`${consent.CONSENT_MODE_COOKIE}= opt_out `), "opt_in");
+      assert.equal(
+        consent.getClientConsentMode({ cookieHeader: `${consent.CONSENT_MODE_COOKIE}="opt_out"` }),
+        "opt_in"
+      );
+
+      // 4. GPC / DNT emit private, no-store even when cookies already match.
+      const gpcMatchedRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog/community/post",
+        nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
+        headers: new Headers({
+          "x-amz-cf-id": "cf-gpc-matched",
+          "sec-gpc": "1",
+          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.SEC_GPC_COOKIE}=1`,
+        }),
+      } as never);
+      assert.equal(gpcMatchedRes.cookies.getAll().length, 0);
+      assert.equal(
+        gpcMatchedRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate",
+        "Sec-GPC: 1 must always emit no-store Cache-Control"
+      );
+
+      const dntMatchedRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog/community/post",
+        nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
+        headers: new Headers({
+          "x-amz-cf-id": "cf-dnt-matched",
+          dnt: "1",
+          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.DNT_COOKIE}=1`,
+        }),
+      } as never);
+      assert.equal(dntMatchedRes.cookies.getAll().length, 0);
+      assert.equal(
+        dntMatchedRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate",
+        "DNT: 1 must always emit no-store Cache-Control"
+      );
+
+      // 5. Explicit dormant "EEA_UK_CH" hook: fail-closed geo checks without Decision-(b) preservation.
+      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
+
+      // CloudFront-without-secret (x-amz-cf-id or Via) ignores x-vercel-ip-country and forged CloudFront-Viewer-Country.
       const cfNoSecret = new Headers({
         "x-amz-cf-id": "cf-blog-req-123",
         "x-vercel-ip-country": "US",
@@ -1105,37 +1280,25 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       assert.equal(consent.readTrustedPlatformGeoCountry(viaCf, { trustedCloudFront: false }), null);
       assert.equal(consent.resolveConsentModeFromHeaders(viaCf, { trustedCloudFront: false }), "opt_in");
 
-      // 2. Trusted CloudFront with missing CloudFront-Viewer-Country never falls through to x-vercel-ip-country.
-      const cfMissingCountry = new Headers({
-        "x-vercel-ip-country": "US",
-      });
-      assert.equal(consent.readTrustedPlatformGeoCountry(cfMissingCountry, { trustedCloudFront: true }), null);
-
-      // 3. Direct non-CloudFront hit (no x-amz-cf-id / Via CloudFront) still trusts x-vercel-ip-country.
-      const directPreview = new Headers({ "x-vercel-ip-country": "US" });
-      assert.equal(consent.readTrustedPlatformGeoCountry(directPreview, { trustedCloudFront: false }), "US");
-      assert.equal(consent.resolveConsentModeFromHeaders(directPreview, { trustedCloudFront: false }), "opt_out");
-
-      // 4. First-hit /blog via CloudFront without secret fails closed to keploy_consent_mode=opt_in.
-      const firstHitRes = await middleware({
+      // Forged CloudFront-Viewer-Country: US without secret fails closed to opt_in in middleware.
+      const forgedCfRes = await middleware({
         method: "GET",
         url: "https://keploy.io/blog",
         nextUrl: { pathname: "/blog", protocol: "https:" },
         headers: new Headers({
-          "x-amz-cf-id": "cf-blog-first-hit",
-          "x-vercel-ip-country": "US",
+          "x-amz-cf-id": "cf-forged-us",
           "cloudfront-viewer-country": "US",
+          "x-vercel-ip-country": "US",
         }),
       } as never);
       assert.equal(
-        firstHitRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+        forgedCfRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
         "opt_in",
-        "first-hit /blog via CloudFront without secret must fail closed to opt_in"
+        "forged CloudFront-Viewer-Country: US without secret must fail closed to opt_in under EEA_UK_CH"
       );
 
-      // 5. Returning visitor with single valid keploy_consent_mode=opt_out (set by a prior landing page)
-      // at a non-EEA POP (US) keeps opt_out without overwriting the cookie.
-      const returningRes = await middleware({
+      // Even with a stale opt_out cookie, CloudFront-without-secret under EEA_UK_CH overwrites to opt_in (no preservation workaround).
+      const staleCfRes = await middleware({
         method: "GET",
         url: "https://keploy.io/blog/community/post",
         nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
@@ -1146,144 +1309,25 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
         }),
       } as never);
       assert.equal(
-        returningRes.cookies.get(consent.CONSENT_MODE_COOKIE),
-        undefined,
-        "/blog without secret at US POP must preserve single valid keploy_consent_mode=opt_out without overwriting"
-      );
-
-      // 5b. Via-only CloudFront request (without x-amz-cf-id) at US POP also preserves valid single opt_out.
-      const viaReturningRes = await middleware({
-        method: "GET",
-        url: "https://keploy.io/blog/community/post",
-        nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
-        headers: new Headers({
-          via: "2.0 d111.cloudfront.net (CloudFront)",
-          "x-vercel-ip-country": "US",
-          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
-        }),
-      } as never);
-      assert.equal(
-        viaReturningRes.cookies.get(consent.CONSENT_MODE_COOKIE),
-        undefined,
-        "Via-only CloudFront request at US POP must preserve single valid keploy_consent_mode=opt_out"
-      );
-
-      // 5c. POP country veto: EEA/UK/CH POP (DE), missing POP, or unknown POP (XX) MUST veto
-      // a stale opt_out cookie and overwrite it to opt_in with no-store Cache-Control.
-      for (const vetoCase of [
-        { label: "DE POP", headers: { "x-amz-cf-id": "cf-blog-de-pop", "x-vercel-ip-country": "DE" } },
-        { label: "missing POP", headers: { "x-amz-cf-id": "cf-blog-no-pop" } },
-        { label: "unknown POP", headers: { "x-amz-cf-id": "cf-blog-xx-pop", "x-vercel-ip-country": "XX" } },
-      ]) {
-        const vetoRes = await middleware({
-          method: "GET",
-          url: "https://keploy.io/blog/community/post",
-          nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
-          headers: new Headers({
-            ...vetoCase.headers,
-            cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
-          }),
-        } as never);
-        assert.equal(
-          vetoRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
-          "opt_in",
-          `${vetoCase.label} must veto stale opt_out and overwrite to opt_in`
-        );
-        assert.equal(
-          vetoRes.headers.get("cache-control"),
-          "private, no-store, no-cache, must-revalidate",
-          `${vetoCase.label} veto overwrite must set no-store Cache-Control`
-        );
-      }
-
-      // 5d. Single valid opt_in cookie is always preserved regardless of POP country.
-      for (const popHeaders of [
-        { "x-amz-cf-id": "cf-blog-optin-us", "x-vercel-ip-country": "US" },
-        { "x-amz-cf-id": "cf-blog-optin-de", "x-vercel-ip-country": "DE" },
-      ]) {
-        const optInPreservedRes = await middleware({
-          method: "GET",
-          url: "https://keploy.io/blog",
-          nextUrl: { pathname: "/blog", protocol: "https:" },
-          headers: new Headers({
-            ...popHeaders,
-            cookie: `${consent.CONSENT_MODE_COOKIE}=opt_in`,
-          }),
-        } as never);
-        assert.equal(
-          optInPreservedRes.cookies.get(consent.CONSENT_MODE_COOKIE),
-          undefined,
-          "single valid opt_in cookie must be preserved without rewriting"
-        );
-      }
-
-      // 6. Quoted, percent-encoded, space-padded, duplicate (identical or conflicting),
-      // and invalid keploy_consent_mode cookies MUST all be rejected and overwritten to opt_in.
-      for (const badCookie of [
-        `${consent.CONSENT_MODE_COOKIE}="opt_out"`,
-        `${consent.CONSENT_MODE_COOKIE}=%6Fpt_out`,
-        `${consent.CONSENT_MODE_COOKIE}= opt_out `,
-        `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.CONSENT_MODE_COOKIE}=opt_out`,
-        `${consent.CONSENT_MODE_COOKIE}=opt_in; ${consent.CONSENT_MODE_COOKIE}=opt_out`,
-        `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.CONSENT_MODE_COOKIE}=opt_in`,
-        `${consent.CONSENT_MODE_COOKIE}=invalid`,
-      ]) {
-        const badRes = await middleware({
-          method: "GET",
-          url: "https://keploy.io/blog",
-          nextUrl: { pathname: "/blog", protocol: "https:" },
-          headers: new Headers({
-            "x-amz-cf-id": "cf-blog-bad-cookie",
-            "x-vercel-ip-country": "US",
-            cookie: badCookie,
-          }),
-        } as never);
-        assert.equal(
-          badRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
-          "opt_in",
-          `bad cookie (${badCookie}) must fail closed to opt_in`
-        );
-      }
-      assert.equal(consent.parseConsentModeCookie(`${consent.CONSENT_MODE_COOKIE}="opt_out"`), "opt_in");
-      assert.equal(consent.parseConsentModeCookie(`${consent.CONSENT_MODE_COOKIE}=%6Fpt_out`), "opt_in");
-      assert.equal(consent.parseConsentModeCookie(`${consent.CONSENT_MODE_COOKIE}= opt_out `), "opt_in");
-
-      // 7. Direct non-CloudFront hits (no x-amz-cf-id / Via CloudFront) MUST NOT enter
-      // the CloudFront preservation block: DE overwrites stale opt_out to opt_in, and
-      // US overwrites stale opt_in to opt_out.
-      const directEeaRes = await middleware({
-        method: "GET",
-        url: "https://keploy.io/blog",
-        nextUrl: { pathname: "/blog", protocol: "https:" },
-        headers: new Headers({
-          "x-vercel-ip-country": "DE",
-          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
-        }),
-      } as never);
-      assert.equal(
-        directEeaRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+        staleCfRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
         "opt_in",
-        "direct non-CloudFront EEA hit must NOT preserve opt_out and must overwrite to opt_in"
+        "CloudFront without secret under EEA_UK_CH must fail closed and overwrite stale opt_out to opt_in"
       );
 
-      const directUsRes = await middleware({
+      // Trusted CloudFront (valid secret): US -> opt_out, DE -> opt_in, missing country -> opt_in (no fallback to x-vercel-ip-country).
+      const trustedUsRes = await middleware({
         method: "GET",
         url: "https://keploy.io/blog",
         nextUrl: { pathname: "/blog", protocol: "https:" },
         headers: new Headers({
-          "x-vercel-ip-country": "US",
-          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_in`,
+          "x-keploy-origin-secret": "prod-cf-secret",
+          "cloudfront-viewer-country": "US",
+          "x-amz-cf-id": "cf-trusted-us",
+          "x-vercel-ip-country": "DE",
         }),
       } as never);
-      assert.equal(
-        directUsRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
-        "opt_out",
-        "direct non-CloudFront US hit must NOT preserve stale opt_in and must overwrite to opt_out"
-      );
+      assert.equal(trustedUsRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_out");
 
-      // 8. Trusted CloudFront (valid X-Keploy-Origin-Secret) NEVER enters preservation:
-      // DE viewer country OR missing CloudFront-Viewer-Country must overwrite stale opt_out to opt_in
-      // even when x-vercel-ip-country is US.
       const trustedDeRes = await middleware({
         method: "GET",
         url: "https://keploy.io/blog",
@@ -1296,13 +1340,9 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
           cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
         }),
       } as never);
-      assert.equal(
-        trustedDeRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
-        "opt_in",
-        "trusted CloudFront with DE viewer country must overwrite stale opt_out to opt_in"
-      );
+      assert.equal(trustedDeRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_in");
 
-      const trustedMissingCountryRes = await middleware({
+      const trustedMissingRes = await middleware({
         method: "GET",
         url: "https://keploy.io/blog",
         nextUrl: { pathname: "/blog", protocol: "https:" },
@@ -1313,65 +1353,38 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
           cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
         }),
       } as never);
-      assert.equal(
-        trustedMissingCountryRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
-        "opt_in",
-        "trusted CloudFront with missing CloudFront-Viewer-Country must overwrite stale opt_out to opt_in"
-      );
+      assert.equal(trustedMissingRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_in");
 
-      // 9. NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS=NONE MUST NOT preserve stale opt_in via CloudFront:
-      // must overwrite to opt_out.
-      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "NONE";
-      const noneRegionRes = await middleware({
+      // Direct non-CloudFront hits under EEA_UK_CH: DE -> opt_in, US -> opt_out, unknown -> opt_in.
+      const directDeRes = await middleware({
         method: "GET",
         url: "https://keploy.io/blog",
         nextUrl: { pathname: "/blog", protocol: "https:" },
         headers: new Headers({
-          "x-amz-cf-id": "cf-none-region",
           "x-vercel-ip-country": "DE",
-          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_in`,
-        }),
-      } as never);
-      assert.equal(
-        noneRegionRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
-        "opt_out",
-        "NONE opt-in regions must overwrite stale opt_in to opt_out even on CloudFront requests"
-      );
-      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
-
-      // 10. Preserve path still mirrors Sec-GPC / DNT headers to cookies and forces no-store Cache-Control.
-      const preservePrivacyRes = await middleware({
-        method: "GET",
-        url: "https://keploy.io/blog/community/post",
-        nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
-        headers: new Headers({
-          "x-amz-cf-id": "cf-blog-preserve-privacy",
-          "x-vercel-ip-country": "US",
-          "sec-gpc": "1",
-          dnt: "1",
           cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
         }),
       } as never);
-      assert.equal(
-        preservePrivacyRes.cookies.get(consent.CONSENT_MODE_COOKIE),
-        undefined,
-        "preserve path with GPC/DNT must keep valid US-POP opt_out without rewriting mode cookie"
-      );
-      assert.equal(
-        preservePrivacyRes.cookies.get(consent.SEC_GPC_COOKIE)?.value,
-        "1",
-        "preserve path must mirror Sec-GPC: 1 to keploy_sec_gpc=1"
-      );
-      assert.equal(
-        preservePrivacyRes.cookies.get(consent.DNT_COOKIE)?.value,
-        "1",
-        "preserve path must mirror DNT: 1 to keploy_dnt=1"
-      );
-      assert.equal(
-        preservePrivacyRes.headers.get("cache-control"),
-        "private, no-store, no-cache, must-revalidate",
-        "preserve path writing GPC/DNT cookies must set no-store Cache-Control"
-      );
+      assert.equal(directDeRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_in");
+
+      const directUsRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog",
+        nextUrl: { pathname: "/blog", protocol: "https:" },
+        headers: new Headers({
+          "x-vercel-ip-country": "US",
+          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_in`,
+        }),
+      } as never);
+      assert.equal(directUsRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_out");
+
+      const directUnknownRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog",
+        nextUrl: { pathname: "/blog", protocol: "https:" },
+        headers: new Headers({}),
+      } as never);
+      assert.equal(directUnknownRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_in");
     } finally {
       if (prevSecret === undefined) delete process.env.CLOUDFRONT_ORIGIN_SECRET;
       else process.env.CLOUDFRONT_ORIGIN_SECRET = prevSecret;

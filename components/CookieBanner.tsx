@@ -15,6 +15,7 @@ import {
   OPEN_COOKIE_PREFERENCES_EVENT,
   parseConsentChoiceCookies,
   readStoredConsent,
+  resolveCookieOptInRegions,
   shouldShowCookieBanner,
   type ConsentCategory,
   type ConsentMode,
@@ -352,7 +353,9 @@ export default function CookieBanner() {
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
               <p className="text-sm text-gray-600">
                 {consentMode === "opt_in"
-                  ? "In the European Economic Area, the United Kingdom, and Switzerland, or when we cannot tell where you are, optional Analytics, Marketing, and Functional tools are only loaded after you grant consent."
+                  ? resolveCookieOptInRegions() === "EEA_UK_CH"
+                    ? "In the European Economic Area, the United Kingdom, and Switzerland, or when we cannot tell where you are, optional Analytics, Marketing, and Functional tools are only loaded after you grant consent."
+                    : "Optional Analytics, Marketing, and Functional tools are only loaded after you grant consent."
                   : "Optional Analytics, Marketing, and Functional tools are enabled by default and you can opt out or turn any category off here."}
                 {" "}Your preferences apply across keploy.io; see the{" "}
                 <a
