@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-10</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-10</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -949,7 +949,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/code-integrity-explained-building-trust-in-software</loc>
-    <lastmod>2026-06-05</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2023/08/Code-Integrity-Explained-e1706078363557.webp</image:loc>
@@ -1132,7 +1132,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/database-performance-testing</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/l12-featured-database-performance-testing.webp</image:loc>
@@ -1816,7 +1816,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/how-to-run-pytest-program</loc>
-    <lastmod>2026-04-28</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/05/How-to-Run-Pytest-Program.webp</image:loc>
@@ -2118,6 +2118,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/kubernetes-vs-docker</loc>
+    <lastmod>2026-12-16</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/63881fad-51f2-47f9-b003-14aeb8fadf07.webp</image:loc>
+      <image:title>Kubernetes vs Docker Key Differences and How They Work Together</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/language-capabilities-of-chatgpt-40-vs-claude-35-sonnet</loc>
     <lastmod>2025-06-19</lastmod>
     <priority>0.70</priority>
@@ -2199,7 +2208,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/mastering-node-js-backend-testing-with-mocha-and-chai</loc>
-    <lastmod>2026-09-09</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2024/10/Node.js-Backend-Testing.webp</image:loc>
@@ -2458,7 +2467,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/playwright-api-testing</loc>
-    <lastmod>2026-11-13</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/09/Playwright-API-Testing-A-Complete-Guide-2026.webp</image:loc>
@@ -3074,7 +3083,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/spike-soak-scalability-testing</loc>
-    <lastmod>2026-12-05</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/l7-featured-spike-soak-scalability.webp</image:loc>
@@ -3878,7 +3887,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/unit-testing-vs-regression-testing</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-16</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/06/Unit-Testing-vs-Regression-Testing.webp</image:loc>
