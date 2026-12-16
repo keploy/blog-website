@@ -5,7 +5,7 @@ import Footer from "./footer";
 import Meta from "./meta";
 import Script from "next/script";
 import ScrollToTop from "./ScrollToTop";
-import { useCategoryConsent } from "../hooks/useCookieConsent";
+import { useAdsAllowed, useCategoryConsent } from "../hooks/useCookieConsent";
 
 export default function Layout({
   preview,
@@ -29,8 +29,22 @@ export default function Layout({
   publishedDate?: string;
 }) {
   const analyticsAllowed = useCategoryConsent("analytics");
-  const marketingAllowed = useCategoryConsent("marketing");
+  const marketingAllowed = useAdsAllowed();
   const functionalAllowed = useCategoryConsent("functional");
+
+  useEffect(() => {
+    if (!analyticsAllowed || typeof window === "undefined") return;
+    const gtagFn = (window as Window & { gtag?: (...args: unknown[]) => void }).gtag;
+    if (typeof gtagFn === "function") {
+      const adState = marketingAllowed ? "granted" : "denied";
+      gtagFn("consent", "update", {
+        analytics_storage: "granted",
+        ad_storage: adState,
+        ad_user_data: adState,
+        ad_personalization: adState,
+      });
+    }
+  }, [analyticsAllowed, marketingAllowed]);
 
   // Load Clarity only after the first user interaction (not on page load) — it's
   // a heavy session-recording script, so keep it off the initial load path.
@@ -75,21 +89,31 @@ export default function Layout({
       {analyticsAllowed && (
         <>
           <Script
-            id="gtag-loader"
-            src="https://www.googletagmanager.com/gtag/js?id=G-GYS09X6KHS"
-            strategy="afterInteractive"
-          />
-          <Script
             id="google-ga"
             strategy="afterInteractive"
             dangerouslySetInnerHTML={{
               __html: `
           window.dataLayer = window.dataLayer || [];
           function gtag(){dataLayer.push(arguments);}
+          window.gtag = gtag;
+          gtag('consent', 'default', {
+            analytics_storage: 'granted',
+            ad_storage: '${marketingAllowed ? "granted" : "denied"}',
+            ad_user_data: '${marketingAllowed ? "granted" : "denied"}',
+            ad_personalization: '${marketingAllowed ? "granted" : "denied"}'
+          });
           gtag('js', new Date());
-          gtag('config', 'G-GYS09X6KHS');
+          gtag('config', 'G-GYS09X6KHS', {
+            allow_google_signals: ${marketingAllowed ? "true" : "false"},
+            allow_ad_personalization_signals: ${marketingAllowed ? "true" : "false"}
+          });
         `,
             }}
+          />
+          <Script
+            id="gtag-loader"
+            src="https://www.googletagmanager.com/gtag/js?id=G-GYS09X6KHS"
+            strategy="afterInteractive"
           />
         </>
       )}

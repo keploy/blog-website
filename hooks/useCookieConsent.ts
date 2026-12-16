@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  isAdsAllowed,
   isCategoryAllowed,
   subscribeConsentChange,
   type OptionalConsentCategory,
@@ -13,6 +14,18 @@ export function useCategoryConsent(category: OptionalConsentCategory): boolean {
     sync();
     return subscribeConsentChange(sync);
   }, [category]);
+
+  return allowed;
+}
+
+export function useAdsAllowed(): boolean {
+  const [allowed, setAllowed] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setAllowed(isAdsAllowed());
+    sync();
+    return subscribeConsentChange(sync);
+  }, []);
 
   return allowed;
 }

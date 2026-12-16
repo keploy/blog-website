@@ -1,7 +1,11 @@
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { S3_ASSET_BASE } from "../lib/constants";
-import { OPEN_COOKIE_PREFERENCES_EVENT } from "../lib/cookie-consent";
+import {
+  applyDoNotSellOrShare,
+  OPEN_COOKIE_PREFERENCES_EVENT,
+} from "../lib/cookie-consent";
 
 // Served from S3 (see S3_ASSET_BASE) instead of static imports.
 const sideBySideSvg = `${S3_ASSET_BASE}/images/sidebyside-transparent.svg`;
@@ -9,6 +13,16 @@ const CNCF = `${S3_ASSET_BASE}/images/cncf-landscape.webp`;
 const GSA = `${S3_ASSET_BASE}/images/gsa.webp`;
 
 export default function Footer() {
+  const [dnssConfirmed, setDnssConfirmed] = useState(false);
+
+  const handleDoNotSellOrShare = async () => {
+    const { wasMarketingAllowed } = await applyDoNotSellOrShare();
+    setDnssConfirmed(true);
+    if (wasMarketingAllowed && typeof window !== "undefined") {
+      window.location.reload();
+    }
+  };
+
   const sections = [
     {
       title: "Solutions",
@@ -176,20 +190,42 @@ export default function Footer() {
                     </li>
                   ))}
                   {section?.title === "Company" && (
-                    <li>
-                      <button
-                        type="button"
-                        data-testid="footer-cookie-settings"
-                        onClick={() => {
-                          if (typeof window !== "undefined") {
-                            window.dispatchEvent(new Event(OPEN_COOKIE_PREFERENCES_EVENT));
-                          }
-                        }}
-                        className="text-sm text-gray-500 hover:text-gray-900 transition-colors"
-                      >
-                        Cookie settings
-                      </button>
-                    </li>
+                    <>
+                      <li>
+                        <button
+                          type="button"
+                          data-testid="footer-cookie-settings"
+                          onClick={() => {
+                            if (typeof window !== "undefined") {
+                              window.dispatchEvent(new Event(OPEN_COOKIE_PREFERENCES_EVENT));
+                            }
+                          }}
+                          className="text-sm text-gray-500 hover:text-gray-900 transition-colors text-left"
+                        >
+                          Cookie settings
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          type="button"
+                          data-testid="footer-do-not-sell-share"
+                          onClick={() => void handleDoNotSellOrShare()}
+                          className="text-sm text-gray-500 hover:text-gray-900 transition-colors text-left"
+                        >
+                          Do Not Sell or Share My Personal Information
+                        </button>
+                        {dnssConfirmed && (
+                          <p
+                            role="status"
+                            aria-live="polite"
+                            data-testid="footer-do-not-sell-share-status"
+                            className="mt-1 text-xs text-green-700"
+                          >
+                            Your opt-out preference has been saved.
+                          </p>
+                        )}
+                      </li>
+                    </>
                   )}
                 </ul>
               </div>

@@ -9,8 +9,10 @@ import {
   CONSENT_STORAGE_KEY,
   CONSENT_TTL_DAYS,
   CONSENT_TTL_MS,
+  DNT_COOKIE,
   OPT_IN_COUNTRIES,
   REGION_UNKNOWN,
+  SEC_GPC_COOKIE,
   UPSTREAM_CONSENT_MODE_HEADER,
   getDefaultModalChoices,
   hasRevokedAnyCategory,
@@ -56,61 +58,104 @@ describe("blog-website cookie-consent core", () => {
     assert.equal(OPT_IN_COUNTRIES.length, 39);
     for (const code of OPT_IN_COUNTRIES) {
       assert.equal(isOptInConsentCountry(code), true);
-      assert.equal(resolveConsentMode(code), "opt_in");
+      assert.equal(resolveConsentMode(code, "EEA_UK_CH"), "opt_in");
     }
     for (const outermost of ["AX", "GF", "GP", "MF", "MQ", "RE", "YT"]) {
       assert.equal(isOptInConsentCountry(outermost), true);
     }
     assert.equal(normalizeGeoCountry("UK"), "GB");
-    assert.equal(resolveConsentMode("US"), "opt_out");
-    assert.equal(resolveConsentMode("XX"), "opt_in");
-    assert.equal(resolveConsentMode(undefined), "opt_in");
+    assert.equal(resolveConsentMode("US", "EEA_UK_CH"), "opt_out");
+    assert.equal(resolveConsentMode("XX", "EEA_UK_CH"), "opt_in");
+    assert.equal(resolveConsentMode(undefined, "EEA_UK_CH"), "opt_in");
   });
 
-  it("fails closed on missing, empty, or conflicting platform geo headers and malformed mode cookies", () => {
-    assert.equal(resolveConsentModeFromHeaders(makeHeaders({})), "opt_in");
-    assert.equal(resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "DE" })), "opt_in");
-    assert.equal(resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "US" })), "opt_out");
+  it("trusts verified CloudFront-Viewer-Country and x-vercel-ip-country only, drops cf-ipcountry, and fails closed on malformed or duplicate mode cookies", () => {
+    assert.equal(resolveConsentModeFromHeaders(makeHeaders({}), { optInRegions: "EEA_UK_CH" }), "opt_in");
+    assert.equal(
+      resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "DE" }), { optInRegions: "EEA_UK_CH" }),
+      "opt_in"
+    );
+    assert.equal(
+      resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "US" }), { optInRegions: "EEA_UK_CH" }),
+      "opt_out"
+    );
+
+    // cf-ipcountry is spoofable and must never be trusted.
+    assert.equal(readTrustedPlatformGeoCountry(makeHeaders({ "cf-ipcountry": "US" })), null);
+    assert.equal(
+      resolveConsentModeFromHeaders(makeHeaders({ "cf-ipcountry": "US" }), { optInRegions: "EEA_UK_CH" }),
+      "opt_in"
+    );
     assert.equal(
       readTrustedPlatformGeoCountry(makeHeaders({ "x-vercel-ip-country": "", "cf-ipcountry": "US" })),
       null
     );
     assert.equal(
-      resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "US", "cf-ipcountry": "FR" })),
-      "opt_in"
+      readTrustedPlatformGeoCountry(makeHeaders({ "x-vercel-ip-country": "US", "cf-ipcountry": "FR" })),
+      "US"
     );
     assert.equal(
-      readTrustedPlatformGeoCountry(makeHeaders({ "x-vercel-ip-country": "US", "cf-ipcountry": "T1" })),
+      resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "T1", "cf-ipcountry": "US" }), {
+        optInRegions: "EEA_UK_CH",
+      }),
+      "opt_in"
+    );
+
+    // CloudFront-Viewer-Country is trusted ONLY when trustedCloudFront is true.
+    assert.equal(
+      readTrustedPlatformGeoCountry(makeHeaders({ "cloudfront-viewer-country": "US" }), {
+        trustedCloudFront: false,
+      }),
       null
     );
     assert.equal(
-      resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "US", "cf-ipcountry": "T1" })),
-      "opt_in"
+      readTrustedPlatformGeoCountry(
+        makeHeaders({ "cloudfront-viewer-country": "DE", "x-vercel-ip-country": "US" }),
+        { trustedCloudFront: true }
+      ),
+      "DE"
     );
     assert.equal(
-      resolveConsentModeFromHeaders(makeHeaders({ "x-vercel-ip-country": "T1", "cf-ipcountry": "US" })),
-      "opt_in"
+      readTrustedPlatformGeoCountry(
+        makeHeaders({ "cloudfront-viewer-country": "", "x-vercel-ip-country": "US" }),
+        { trustedCloudFront: true }
+      ),
+      null
     );
+
+    // Upstream opt_in always wins.
     assert.equal(
       resolveConsentModeFromHeaders(
-        makeHeaders({ "x-vercel-ip-country": "US", [UPSTREAM_CONSENT_MODE_HEADER]: "opt_in" })
+        makeHeaders({ "x-vercel-ip-country": "US", [UPSTREAM_CONSENT_MODE_HEADER]: "opt_in" }),
+        { optInRegions: "EEA_UK_CH" }
       ),
       "opt_in"
     );
     assert.equal(
       resolveConsentModeFromHeaders(
-        makeHeaders({ "x-vercel-ip-country": "DE", [UPSTREAM_CONSENT_MODE_HEADER]: "opt_out" })
+        makeHeaders({ "x-vercel-ip-country": "DE", [UPSTREAM_CONSENT_MODE_HEADER]: "opt_out" }),
+        { optInRegions: "EEA_UK_CH" }
       ),
       "opt_in"
     );
+
+    // parseConsentModeCookie scans ALL duplicates with opt_in winning.
     assert.equal(parseConsentModeCookie(`${CONSENT_MODE_COOKIE}=opt_out`), "opt_out");
+    assert.equal(
+      parseConsentModeCookie(`${CONSENT_MODE_COOKIE}=opt_out; ${CONSENT_MODE_COOKIE}=opt_in`),
+      "opt_in"
+    );
+    assert.equal(
+      parseConsentModeCookie(`${CONSENT_MODE_COOKIE}=opt_in; ${CONSENT_MODE_COOKIE}=opt_out`),
+      "opt_in"
+    );
     assert.equal(parseConsentModeCookie(`${CONSENT_MODE_COOKIE}=opt_outX`), "opt_in");
     assert.equal(parseConsentModeCookie("other=1"), "opt_in");
     assert.equal(parseConsentModeCookie(""), "opt_in");
     assert.equal(parseConsentModeCookie(null), "opt_in");
   });
 
-  it("validates schema v1, enforces 12-month expiry, detects revocation, and notifies cross-tab listeners", () => {
+  it("validates schema v1, expires all-true grants after 12 months while never expiring refusals, detects revocation, and notifies cross-tab listeners", () => {
     const nowMs = Date.parse("2027-06-01T00:00:00.000Z");
     const freshTs = new Date(nowMs - (CONSENT_TTL_MS - 60_000)).toISOString();
     const expiredTs = new Date(nowMs - (CONSENT_TTL_MS + 60_000)).toISOString();
@@ -119,11 +164,11 @@ describe("blog-website cookie-consent core", () => {
     const storage = makeStorage();
     const saved = saveConsentPreferences({ analytics: true, marketing: false, functional: false }, storage);
     assert.equal(saved.version, CONSENT_SCHEMA_VERSION);
-    assert.equal(isCategoryAllowed("analytics", { mode: "opt_in", stored: saved }), true);
-    assert.equal(isCategoryAllowed("marketing", { mode: "opt_in", stored: saved }), false);
-    assert.equal(isCategoryAllowed("functional", { mode: "opt_in", stored: saved }), false);
-    assert.equal(isCategoryAllowed("analytics", { mode: "opt_in", stored: null }), false);
-    assert.equal(isCategoryAllowed("analytics", { mode: "opt_out", stored: null }), true);
+    assert.equal(isCategoryAllowed("analytics", { mode: "opt_in", stored: saved, cookieHeader: "" }), true);
+    assert.equal(isCategoryAllowed("marketing", { mode: "opt_in", stored: saved, cookieHeader: "" }), false);
+    assert.equal(isCategoryAllowed("functional", { mode: "opt_in", stored: saved, cookieHeader: "" }), false);
+    assert.equal(isCategoryAllowed("analytics", { mode: "opt_in", stored: null, cookieHeader: "" }), false);
+    assert.equal(isCategoryAllowed("analytics", { mode: "opt_out", stored: null, cookieHeader: "" }), true);
 
     assert.equal(
       parseStoredConsent(
@@ -146,6 +191,7 @@ describe("blog-website cookie-consent core", () => {
       ),
       null
     );
+    // All-true grant expires after 365 days.
     assert.equal(
       parseStoredConsent(
         JSON.stringify({ version: 1, necessary: true, analytics: true, marketing: true, functional: true, updatedAt: expiredTs }),
@@ -153,21 +199,42 @@ describe("blog-website cookie-consent core", () => {
       ),
       null
     );
+    // Refusal NEVER expires after 365 days.
+    const expiredRefusal = parseStoredConsent(
+      JSON.stringify({ version: 1, necessary: true, analytics: false, marketing: false, functional: false, updatedAt: expiredTs }),
+      nowMs
+    );
+    assert.notEqual(expiredRefusal, null);
+    assert.equal(expiredRefusal?.analytics, false);
+    assert.equal(expiredRefusal?.marketing, false);
+    assert.equal(expiredRefusal?.functional, false);
+
     assert.equal(readStoredConsent(makeStorage({ [CONSENT_STORAGE_KEY]: "custom" })), null);
     assert.equal(normalizeGeoCountry("ZZ"), REGION_UNKNOWN);
 
-    assert.deepEqual(getDefaultModalChoices("opt_in", null), { analytics: false, marketing: false, functional: false });
-    assert.deepEqual(getDefaultModalChoices("opt_out", null), { analytics: true, marketing: true, functional: true });
-    const storedAllOn = saveConsentPreferences({ analytics: true, marketing: true, functional: true }, storage);
-    assert.deepEqual(getDefaultModalChoices("opt_in", storedAllOn), {
+    assert.deepEqual(getDefaultModalChoices("opt_in", null, { cookieHeader: "", navigator: {}, window: {} }), {
+      analytics: false,
+      marketing: false,
+      functional: false,
+    });
+    assert.deepEqual(getDefaultModalChoices("opt_out", null, { cookieHeader: "", navigator: {}, window: {} }), {
       analytics: true,
       marketing: true,
       functional: true,
     });
+    const storedAllOn = saveConsentPreferences({ analytics: true, marketing: true, functional: true }, storage);
+    assert.deepEqual(
+      getDefaultModalChoices("opt_in", storedAllOn, { cookieHeader: "", navigator: {}, window: {} }),
+      {
+        analytics: true,
+        marketing: true,
+        functional: true,
+      }
+    );
     const rejectAll = saveConsentPreferences({ analytics: false, marketing: false, functional: false }, storage);
-    assert.equal(isCategoryAllowed("analytics", { mode: "opt_out", stored: rejectAll }), false);
-    assert.equal(isCategoryAllowed("marketing", { mode: "opt_out", stored: rejectAll }), false);
-    assert.equal(isCategoryAllowed("functional", { mode: "opt_out", stored: rejectAll }), false);
+    assert.equal(isCategoryAllowed("analytics", { mode: "opt_out", stored: rejectAll, cookieHeader: "" }), false);
+    assert.equal(isCategoryAllowed("marketing", { mode: "opt_out", stored: rejectAll, cookieHeader: "" }), false);
+    assert.equal(isCategoryAllowed("functional", { mode: "opt_out", stored: rejectAll, cookieHeader: "" }), false);
     assert.equal(
       hasRevokedAnyCategory(
         { analytics: true, marketing: false, functional: false },
@@ -203,7 +270,9 @@ describe("blog-website cookie-consent core", () => {
     };
     try {
       let count = 0;
-      const unsub = subscribeConsentChange(() => { count += 1; });
+      const unsub = subscribeConsentChange(() => {
+        count += 1;
+      });
       listeners.get(CONSENT_CHANGE_EVENT)?.forEach((fn) => fn({}));
       listeners.get("storage")?.forEach((fn) => fn({ key: CONSENT_STORAGE_KEY }));
       listeners.get("storage")?.forEach((fn) => fn({ key: null }));
@@ -218,28 +287,104 @@ describe("blog-website cookie-consent core", () => {
 });
 
 describe("blog-website middleware consent cookie handling", () => {
-  it("writes keploy_consent_mode on page document requests and preserves upstream opt_in", () => {
-    const deReq = new NextRequest("https://keploy.io/blog", {
-      headers: { "x-vercel-ip-country": "DE" },
-    });
-    assert.equal(isNextDataRequest(deReq), false);
-    assert.equal(middleware(deReq).cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+  it("enforces single writer rule, no-store on Set-Cookie, verified CloudFront geo, and standalone GPC/DNT mirroring", async () => {
+    const prevSecret = process.env.CLOUDFRONT_ORIGIN_SECRET;
+    const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+    delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+    process.env.CLOUDFRONT_ORIGIN_SECRET = "unit-test-origin-secret";
+    try {
+      // Standalone DE hit writes opt_in + private, no-store.
+      const deReq = new NextRequest("https://keploy.io/blog", {
+        headers: { "x-vercel-ip-country": "DE" },
+      });
+      assert.equal(isNextDataRequest(deReq), false);
+      const deRes = await middleware(deReq);
+      assert.equal(deRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+      assert.equal(
+        deRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
 
-    const hopReq = new NextRequest("https://keploy.io/blog", {
-      headers: {
-        "x-vercel-ip-country": "US",
-        [UPSTREAM_CONSENT_MODE_HEADER]: "opt_in",
-      },
-    });
-    assert.equal(middleware(hopReq).cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+      // Single writer rule (I1): when upstream header is present, skip writing keploy_consent_mode.
+      const hopReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-vercel-ip-country": "US",
+          [UPSTREAM_CONSENT_MODE_HEADER]: "opt_in",
+        },
+      });
+      const hopRes = await middleware(hopReq);
+      assert.equal(hopRes.cookies.get(CONSENT_MODE_COOKIE), undefined);
+      assert.equal(hopRes.headers.get("set-cookie"), null);
+      assert.equal(hopRes.headers.get("cache-control"), null);
 
-    const usReq = new NextRequest("https://keploy.io/blog", {
-      headers: { "x-vercel-ip-country": "US" },
-    });
-    assert.equal(middleware(usReq).cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_out");
+      // Standalone returning visitor whose incoming keploy_consent_mode matches emits ZERO Set-Cookie.
+      const returningUsReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-vercel-ip-country": "US",
+          cookie: `${CONSENT_MODE_COOKIE}=opt_out`,
+        },
+      });
+      const returningUsRes = await middleware(returningUsReq);
+      assert.equal(returningUsRes.cookies.get(CONSENT_MODE_COOKIE), undefined);
+      assert.equal(returningUsRes.headers.get("set-cookie"), null);
+      assert.equal(returningUsRes.headers.get("cache-control"), null);
+
+      // Standalone fresh US hit writes opt_out + private, no-store.
+      const usReq = new NextRequest("https://keploy.io/blog", {
+        headers: { "x-vercel-ip-country": "US" },
+      });
+      const usRes = await middleware(usReq);
+      assert.equal(usRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_out");
+      assert.equal(
+        usRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
+
+      // Verified CloudFront-Viewer-Country overrides x-vercel-ip-country (CloudFront PoP).
+      const cfVerifiedDeReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-keploy-origin-secret": "unit-test-origin-secret",
+          "cloudfront-viewer-country": "DE",
+          "x-vercel-ip-country": "US",
+        },
+      });
+      const cfVerifiedDeRes = await middleware(cfVerifiedDeReq);
+      assert.equal(cfVerifiedDeRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+
+      // Unverified CloudFront-Viewer-Country is ignored.
+      const cfSpoofedUsReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-keploy-origin-secret": "wrong-secret",
+          "cloudfront-viewer-country": "US",
+        },
+      });
+      const cfSpoofedUsRes = await middleware(cfSpoofedUsReq);
+      assert.equal(cfSpoofedUsRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+
+      // Standalone Sec-GPC / DNT headers mirror to cookies and force no-store.
+      const privacyReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-vercel-ip-country": "US",
+          "sec-gpc": "1",
+          dnt: "1",
+        },
+      });
+      const privacyRes = await middleware(privacyReq);
+      assert.equal(privacyRes.cookies.get(SEC_GPC_COOKIE)?.value, "1");
+      assert.equal(privacyRes.cookies.get(DNT_COOKIE)?.value, "1");
+      assert.equal(
+        privacyRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
+    } finally {
+      if (prevSecret === undefined) delete process.env.CLOUDFRONT_ORIGIN_SECRET;
+      else process.env.CLOUDFRONT_ORIGIN_SECRET = prevSecret;
+      if (prevRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+      else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = prevRegions;
+    }
   });
 
-  it("does not write keploy_consent_mode on Next.js data requests even with US geo and no upstream header", () => {
+  it("does not write keploy_consent_mode on Next.js data requests even with US geo and no upstream header", async () => {
     const headerDataReq = new NextRequest("https://keploy.io/blog/technology", {
       headers: {
         "x-vercel-ip-country": "US",
@@ -247,7 +392,7 @@ describe("blog-website middleware consent cookie handling", () => {
       },
     });
     assert.equal(isNextDataRequest(headerDataReq), true);
-    const headerDataRes = middleware(headerDataReq);
+    const headerDataRes = await middleware(headerDataReq);
     assert.equal(headerDataRes.cookies.get(CONSENT_MODE_COOKIE), undefined);
     assert.equal(headerDataRes.headers.get("set-cookie"), null);
 
@@ -255,7 +400,7 @@ describe("blog-website middleware consent cookie handling", () => {
       headers: { "x-vercel-ip-country": "US" },
     });
     assert.equal(isNextDataRequest(pathDataReq), true);
-    const pathDataRes = middleware(pathDataReq);
+    const pathDataRes = await middleware(pathDataReq);
     assert.equal(pathDataRes.cookies.get(CONSENT_MODE_COOKIE), undefined);
     assert.equal(pathDataRes.headers.get("set-cookie"), null);
 
@@ -263,7 +408,7 @@ describe("blog-website middleware consent cookie handling", () => {
       method: "HEAD",
       headers: { "x-vercel-ip-country": "US" },
     });
-    const headPrefetchRes = middleware(headPrefetchReq);
+    const headPrefetchRes = await middleware(headPrefetchReq);
     assert.equal(headPrefetchRes.cookies.get(CONSENT_MODE_COOKIE), undefined);
     assert.equal(headPrefetchRes.headers.get("set-cookie"), null);
 
@@ -284,7 +429,7 @@ describe("blog-website middleware consent cookie handling", () => {
     ]) {
       const rscReq = new NextRequest("https://keploy.io/blog/technology?_rsc=test1", { headers });
       assert.equal(isNextDataRequest(rscReq), true);
-      const rscRes = middleware(rscReq);
+      const rscRes = await middleware(rscReq);
       assert.equal(rscRes.cookies.get(CONSENT_MODE_COOKIE), undefined);
       assert.equal(rscRes.headers.get("set-cookie"), null);
     }

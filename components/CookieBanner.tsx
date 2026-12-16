@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 import {
+  applyConsentChoices,
+  dismissCookieNotice,
+  expireAnalyticsCookies,
+  expireMarketingCookies,
   getClientConsentMode,
   getDefaultModalChoices,
   hasRevokedAnyCategory,
   isCategoryAllowed,
+  isDoNotTrackEnabled,
+  isGlobalPrivacyControlEnabled,
+  marketingOptOutSignal,
+  mirrorLocalRefusalsToCookieOnce,
   OPEN_COOKIE_PREFERENCES_EVENT,
+  parseConsentChoiceCookies,
   readStoredConsent,
-  saveConsentPreferences,
+  shouldShowCookieBanner,
   type ConsentCategory,
   type ConsentMode,
   type OptionalConsentCategory,
@@ -28,7 +37,7 @@ const COOKIE_CATEGORIES: readonly CookieCategoryItem[] = [
     description:
       "Required for core website functionality, security, and storing your cookie consent preferences.",
     tools: [
-      "cookieConsent (localStorage, 12 months) — stores your selected cookie preferences",
+      "Consent preference storage — remembers your selected cookie preferences across keploy.io",
       "keploy_consent_mode (session cookie) — records whether opt-in or opt-out defaults apply to your visit",
     ],
     isNecessary: true,
@@ -75,19 +84,47 @@ const COOKIE_CATEGORIES: readonly CookieCategoryItem[] = [
 export default function CookieBanner() {
   const [showBanner, setShowBanner] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [consentMode, setConsentMode] = useState<ConsentMode>("opt_in");
+  const [browserPrivacySignal, setBrowserPrivacySignal] = useState<"gpc" | "dnt" | null>(null);
   const [choices, setChoices] = useState<OptionalConsentChoices>({
     analytics: false,
     marketing: false,
     functional: false,
   });
 
+  const syncPrivacySignal = (): "gpc" | "dnt" | null => {
+    const signal: "gpc" | "dnt" | null = isGlobalPrivacyControlEnabled()
+      ? "gpc"
+      : isDoNotTrackEnabled()
+        ? "dnt"
+        : null;
+    setBrowserPrivacySignal(signal);
+    return signal;
+  };
+
   useEffect(() => {
     const mode = getClientConsentMode();
     setConsentMode(mode);
+    syncPrivacySignal();
+
+    // Actively expire marketing/ad cookies on mount under GPC, DNT, or DNSS.
+    if (marketingOptOutSignal() !== null) {
+      expireMarketingCookies();
+    }
     const stored = readStoredConsent();
+    const cookieChoice = parseConsentChoiceCookies(
+      typeof document !== "undefined" ? document.cookie : ""
+    );
+    if (cookieChoice.analytics === false || stored?.analytics === false) {
+      expireAnalyticsCookies();
+    }
+
+    // Single-shot on-mount mirror for pre-existing localStorage refusals.
+    void mirrorLocalRefusalsToCookieOnce();
+
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (!stored) {
+    if (shouldShowCookieBanner({ mode })) {
       timer = setTimeout(() => {
         setShowBanner(true);
       }, 0);
@@ -96,6 +133,7 @@ export default function CookieBanner() {
     const onOpenPreferences = () => {
       const currentMode = getClientConsentMode();
       setConsentMode(currentMode);
+      syncPrivacySignal();
       setChoices(getDefaultModalChoices(currentMode, readStoredConsent()));
       setShowBanner(false);
       setShowPreferences(true);
@@ -113,7 +151,7 @@ export default function CookieBanner() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowPreferences(false);
-        if (!readStoredConsent()) {
+        if (shouldShowCookieBanner()) {
           setShowBanner(true);
         }
       }
@@ -122,31 +160,54 @@ export default function CookieBanner() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showPreferences]);
 
-  const commitChoices = (next: OptionalConsentChoices) => {
-    const previousAllowed: OptionalConsentChoices = {
-      analytics: isCategoryAllowed("analytics"),
-      marketing: isCategoryAllowed("marketing"),
-      functional: isCategoryAllowed("functional"),
-    };
-    saveConsentPreferences(next);
-    setShowBanner(false);
-    setShowPreferences(false);
-    if (hasRevokedAnyCategory(previousAllowed, next) && typeof window !== "undefined") {
-      window.location.reload();
+  const commitChoices = async (next: OptionalConsentChoices) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const previousAllowed: OptionalConsentChoices = {
+        analytics: isCategoryAllowed("analytics"),
+        marketing: isCategoryAllowed("marketing"),
+        functional: isCategoryAllowed("functional"),
+      };
+      const saved = await applyConsentChoices(next);
+      setShowBanner(false);
+      setShowPreferences(false);
+      if (
+        hasRevokedAnyCategory(previousAllowed, {
+          analytics: saved.analytics,
+          marketing: saved.marketing,
+          functional: saved.functional,
+        }) &&
+        typeof window !== "undefined"
+      ) {
+        window.location.reload();
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleAcceptAll = () => {
-    commitChoices({ analytics: true, marketing: true, functional: true });
+    void commitChoices({
+      analytics: true,
+      marketing: browserPrivacySignal === null,
+      functional: true,
+    });
   };
 
   const handleRejectAll = () => {
-    commitChoices({ analytics: false, marketing: false, functional: false });
+    void commitChoices({ analytics: false, marketing: false, functional: false });
   };
 
-  const handleCustomize = () => {
+  const handleOkDismiss = () => {
+    dismissCookieNotice();
+    setShowBanner(false);
+  };
+
+  const handleManage = () => {
     const currentMode = getClientConsentMode();
     setConsentMode(currentMode);
+    syncPrivacySignal();
     setChoices(getDefaultModalChoices(currentMode, readStoredConsent()));
     setShowBanner(false);
     setShowPreferences(true);
@@ -154,12 +215,15 @@ export default function CookieBanner() {
 
   const handleClose = () => {
     setShowPreferences(false);
-    if (!readStoredConsent()) {
+    if (shouldShowCookieBanner()) {
       setShowBanner(true);
     }
   };
 
   const handleToggle = (category: OptionalConsentCategory) => {
+    if (category === "marketing" && browserPrivacySignal !== null) {
+      return;
+    }
     setChoices((prev) => ({ ...prev, [category]: !prev[category] }));
   };
 
@@ -170,7 +234,7 @@ export default function CookieBanner() {
       {showBanner && (
         <div
           role="region"
-          aria-label="Cookie consent"
+          aria-label={consentMode === "opt_out" ? "Cookie notice" : "Cookie consent"}
           data-testid="cookie-banner"
           className="fixed bottom-0 left-0 right-0 z-[99] bg-white p-4 shadow-lg border-t border-gray-200"
         >
@@ -179,8 +243,8 @@ export default function CookieBanner() {
               We value your privacy
               <p className="text-gray-700 text-sm mt-1 font-normal">
                 {consentMode === "opt_in"
-                  ? "We use optional cookies for analytics, marketing, and reader tools only with your consent. You can accept all, reject optional cookies, or customize your preferences. "
-                  : "We use cookies on our website for analytics, marketing, and reader tools. You can accept all, reject optional cookies, or customize your preferences. "}
+                  ? "We use optional cookies and similar tools for analytics, session recording, advertising (including showing you ads on other sites and identifying visiting companies or individuals), and reader tools only with your consent. You can accept all, reject optional cookies, or manage your preferences. "
+                  : "We use cookies and similar tools for analytics, session recording, and advertising, including showing you ads on other sites and identifying visiting companies or individuals. You can opt out or manage your preferences at any time. "}
                 <a
                   href="https://keploy.io/legal/cookie-policy"
                   className="text-orange-600 hover:text-orange-700 underline"
@@ -197,27 +261,67 @@ export default function CookieBanner() {
               </p>
             </div>
             <div className="flex flex-col w-full sm:w-auto sm:flex-row gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleRejectAll}
-                className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
-              >
-                Reject All
-              </button>
-              <button
-                type="button"
-                onClick={handleCustomize}
-                className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
-              >
-                Customize
-              </button>
-              <button
-                type="button"
-                onClick={handleAcceptAll}
-                className="px-4 py-2 text-sm font-medium rounded-md bg-orange-600 text-white hover:bg-orange-700 shadow-sm"
-              >
-                Accept All
-              </button>
+              {consentMode === "opt_out" ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="cookie-banner-opt-out"
+                    onClick={handleRejectAll}
+                    className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
+                  >
+                    Opt out
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="cookie-banner-manage"
+                    onClick={handleManage}
+                    className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
+                  >
+                    Manage
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="cookie-banner-ok"
+                    onClick={handleOkDismiss}
+                    className="px-4 py-2 text-sm font-medium rounded-md bg-orange-600 text-white hover:bg-orange-700 shadow-sm"
+                  >
+                    OK
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="cookie-banner-reject-all"
+                    onClick={handleRejectAll}
+                    className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
+                  >
+                    Reject All
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="cookie-banner-customize"
+                    onClick={handleManage}
+                    className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
+                  >
+                    Customize
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="cookie-banner-accept-all"
+                    onClick={handleAcceptAll}
+                    className="px-4 py-2 text-sm font-medium rounded-md bg-orange-600 text-white hover:bg-orange-700 shadow-sm"
+                  >
+                    Accept All
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -249,7 +353,7 @@ export default function CookieBanner() {
               <p className="text-sm text-gray-600">
                 {consentMode === "opt_in"
                   ? "In the European Economic Area, the United Kingdom, and Switzerland, or when we cannot tell where you are, optional Analytics, Marketing, and Functional tools are only loaded after you grant consent."
-                  : "Outside the European Economic Area, the United Kingdom, and Switzerland, optional Analytics, Marketing, and Functional tools are enabled by default and you can turn any category off here."}
+                  : "Optional Analytics, Marketing, and Functional tools are enabled by default and you can opt out or turn any category off here."}
                 {" "}Your preferences apply across keploy.io; see the{" "}
                 <a
                   href="https://keploy.io/legal/cookie-policy"
@@ -261,9 +365,13 @@ export default function CookieBanner() {
               </p>
 
               {COOKIE_CATEGORIES.map((category) => {
+                const isMarketingLocked =
+                  category.id === "marketing" && browserPrivacySignal !== null;
                 const isChecked = category.isNecessary
                   ? true
-                  : choices[category.id as OptionalConsentCategory];
+                  : isMarketingLocked
+                    ? false
+                    : choices[category.id as OptionalConsentCategory];
                 return (
                   <div key={category.id} className="border border-gray-200 rounded-md p-4">
                     <div className="flex items-center justify-between gap-3">
@@ -274,13 +382,14 @@ export default function CookieBanner() {
                         <button
                           type="button"
                           role="switch"
+                          disabled={isMarketingLocked}
                           aria-checked={isChecked}
                           aria-label={`Enable ${category.title} cookies`}
                           data-testid={`cookie-toggle-${category.id}`}
                           onClick={() => handleToggle(category.id as OptionalConsentCategory)}
-                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                            isChecked ? "bg-orange-600" : "bg-gray-300"
-                          }`}
+                          className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                            isMarketingLocked ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+                          } ${isChecked ? "bg-orange-600" : "bg-gray-300"}`}
                         >
                           <span
                             className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
@@ -291,6 +400,16 @@ export default function CookieBanner() {
                       )}
                     </div>
                     <p className="mt-1.5 text-xs text-gray-600">{category.description}</p>
+                    {isMarketingLocked && (
+                      <p
+                        data-testid="cookie-marketing-signal-notice"
+                        className="mt-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5"
+                      >
+                        {browserPrivacySignal === "gpc"
+                          ? "Your browser's Global Privacy Control (GPC) signal is active, so Marketing & Advertising cookies are disabled."
+                          : "Your browser's Do Not Track (DNT) signal is active, so Marketing & Advertising cookies are disabled."}
+                      </p>
+                    )}
                     <ul className="mt-2 px-4 py-2 bg-gray-100 text-xs text-gray-700 rounded list-disc list-inside space-y-1">
                       {category.tools.map((tool) => (
                         <li key={tool}>{tool}</li>
@@ -304,6 +423,7 @@ export default function CookieBanner() {
             <div className="px-6 py-4 border-t border-gray-200 flex flex-wrap justify-end gap-2">
               <button
                 type="button"
+                disabled={saving}
                 onClick={handleRejectAll}
                 className="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-900 hover:bg-gray-100"
               >
@@ -311,13 +431,15 @@ export default function CookieBanner() {
               </button>
               <button
                 type="button"
-                onClick={() => commitChoices(choices)}
+                disabled={saving}
+                onClick={() => void commitChoices(choices)}
                 className="px-4 py-2 text-sm font-medium rounded-md border border-orange-600 bg-white text-orange-600 hover:bg-orange-50"
               >
                 Save My Preferences
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={handleAcceptAll}
                 className="px-4 py-2 text-sm font-medium rounded-md bg-orange-600 text-white hover:bg-orange-700 shadow-sm"
               >
