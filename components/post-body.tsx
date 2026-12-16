@@ -1,4 +1,4 @@
-import { useState, useEffect, Fragment, useMemo, ReactNode } from "react";
+import { useState, useEffect, useRef, Fragment, useMemo, ReactNode } from "react";
 import TOC from "./TableContents";
 import { IoCopyOutline, IoCheckmarkOutline } from "react-icons/io5";
 import styles from "./post-body.module.css";
@@ -68,6 +68,27 @@ export default function PostBody({
   const [headingCopySuccessList, setHeadingCopySuccessList] = useState([]);
   const [isSmallScreen, setIsSmallScreen] = useState(false);
   const [isList, setIsList] = useState(false);
+  const desktopAsideRef = useRef<HTMLElement | null>(null);
+
+  // Measure the sticky desktop sidebar height dynamically (BlogSidebar loads
+  // client-side and its ad image / form states can change height) so the
+  // aside can bottom-anchor when taller than the viewport instead of clipping
+  // the newsletter form below the fold.
+  useEffect(() => {
+    const el = desktopAsideRef.current;
+    if (!el) return;
+    const syncSidebarHeight = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) {
+        el.style.setProperty("--sidebar-h", `${h}px`);
+      }
+    };
+    syncSidebarHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncSidebarHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [isUserEnteredURL, setIsUserEnteredURL] = useState(false);
   // Optional safety: handle malformed ReviewAuthorDetails gracefully
   const reviewer = ReviewAuthorDetails?.edges?.[0]?.node || null;
@@ -632,13 +653,19 @@ export default function PostBody({
     <div className="w-full">
       {/* ── TOC: collapsible dropdown on screens < 1440px ── */}
       <div data-testid="mobile-toc" className="min-[1440px]:hidden mb-6">
-        <TOC headings={tocItems} isList={isList} setIsList={setIsList} />
+        <div className="xl:grid xl:grid-cols-[minmax(0,780px)_284px] xl:justify-center">
+          <TOC headings={tocItems} isList={isList} setIsList={setIsList} />
+        </div>
       </div>
 
-      {/* ── Main layout: 3-col grid on wide screens, single centered column otherwise ── */}
-      <div className="grid grid-cols-1 min-[1440px]:grid-cols-[minmax(200px,1fr)_minmax(0,780px)_minmax(200px,1fr)] gap-0">
+      {/* ── Main layout: 3-col ≥1440px, 2-col (article + sidebar) 1280–1439px, single column <1280px ── */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,780px)_284px] xl:justify-center min-[1440px]:grid-cols-[minmax(200px,1fr)_minmax(0,780px)_minmax(200px,1fr)] gap-0">
         {/* Left — TOC (wide desktop only, ≥1440px) */}
-        <div data-testid="desktop-toc" className={`hidden min-[1440px]:flex justify-end pr-6 ${isList ? "" : "sticky top-24 self-start"}`}>
+        <div
+          data-testid="desktop-toc"
+          className={`hidden min-[1440px]:flex justify-end pr-6 ${isList ? "" : "sticky self-start"}`}
+          style={isList ? undefined : { top: "calc(var(--announcement-h, 0px) + 6rem)" }}
+        >
           <TOC headings={tocItems} isList={isList} setIsList={setIsList} />
         </div>
 
@@ -671,15 +698,25 @@ export default function PostBody({
           )}
         </div>
 
-        {/* Right — Sidebar (wide desktop only, ≥1440px) */}
-        <aside className="hidden min-[1440px]:flex pl-6 sticky top-24 self-start justify-start">
-          <BlogSidebar />
+        {/* Right — Sidebar (desktop ≥1280px). Stays sticky so Share and the ad
+            CTA stay pinned on tall screens, and bottom-anchors when taller than
+            the viewport so the newsletter form remains pinned and fully visible
+            on short laptop viewports. */}
+        <aside
+          ref={desktopAsideRef}
+          data-testid="desktop-sidebar-aside"
+          className="hidden xl:flex pl-6 sticky self-start justify-start"
+          style={{
+            top: "min(calc(var(--announcement-h, 0px) + 6rem), calc(100vh - var(--sidebar-h, 0px) - 1rem))",
+          }}
+        >
+          <BlogSidebar placement="desktop" />
         </aside>
       </div>
 
-      {/* ── Sidebar for screens < 1440px ── */}
-      <div className="min-[1440px]:hidden flex justify-center mt-8 px-4">
-        <BlogSidebar />
+      {/* ── Sidebar for screens < 1280px (tablets & mobile) ── */}
+      <div className="xl:hidden flex justify-center mt-8 px-4">
+        <BlogSidebar placement="inline" />
       </div>
       <KeywordTooltipLayer tooltips={tooltipConfigs} />
       {renderedModals.length > 0 && <ContentModalLayer modals={renderedModals} />}
