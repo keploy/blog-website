@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   CONSENT_MODE_COOKIE,
-  DNT_COOKIE,
   SEC_GPC_COOKIE,
   UPSTREAM_CONSENT_MODE_HEADER,
   readCookieValues,
@@ -75,7 +74,6 @@ export async function middleware(request: NextRequest) {
   if (isGet && !isNextDataRequest(request)) {
     const hasUpstreamWriter = request.headers.get(UPSTREAM_CONSENT_MODE_HEADER) !== null;
     const hasSecGPC = request.headers.get("sec-gpc")?.trim() === "1";
-    const hasDnt = request.headers.get("dnt")?.trim() === "1";
 
     if (!hasUpstreamWriter) {
       const optInRegions = resolveCookieOptInRegions();
@@ -104,8 +102,8 @@ export async function middleware(request: NextRequest) {
         });
       }
 
-      // Mirror Sec-GPC / DNT headers for standalone / preview hits so client-side
-      // marketingOptOutSignal() sees HTTP privacy signals even when JS getters are unset.
+      // Mirror Sec-GPC header for standalone / preview hits so client-side
+      // marketingOptOutSignal() sees HTTP GPC even when JS getters are unset.
       const incomingGpcValues = readCookieValues(cookieHeader, SEC_GPC_COOKIE);
       if (hasSecGPC && !(incomingGpcValues.length === 1 && incomingGpcValues[0] === "1")) {
         response.cookies.set(SEC_GPC_COOKIE, "1", {
@@ -123,27 +121,9 @@ export async function middleware(request: NextRequest) {
           secure,
         });
       }
-
-      const incomingDntValues = readCookieValues(cookieHeader, DNT_COOKIE);
-      if (hasDnt && !(incomingDntValues.length === 1 && incomingDntValues[0] === "1")) {
-        response.cookies.set(DNT_COOKIE, "1", {
-          path: "/",
-          sameSite: "lax",
-          httpOnly: false,
-          secure,
-        });
-      } else if (!hasDnt && incomingDntValues.length > 0) {
-        response.cookies.set(DNT_COOKIE, "", {
-          path: "/",
-          maxAge: 0,
-          sameSite: "lax",
-          httpOnly: false,
-          secure,
-        });
-      }
     }
 
-    if (hasSecGPC || hasDnt) {
+    if (hasSecGPC) {
       response.headers.set("Cache-Control", NO_STORE_CACHE_CONTROL);
     }
   }

@@ -8,7 +8,6 @@ import {
   getDefaultModalChoices,
   hasRevokedAnyCategory,
   isCategoryAllowed,
-  isDoNotTrackEnabled,
   isGlobalPrivacyControlEnabled,
   marketingOptOutSignal,
   mirrorLocalRefusalsToCookieOnce,
@@ -19,6 +18,7 @@ import {
   shouldShowCookieBanner,
   type ConsentCategory,
   type ConsentMode,
+  type CookieOptInRegions,
   type OptionalConsentCategory,
   type OptionalConsentChoices,
 } from "../lib/cookie-consent";
@@ -31,75 +31,77 @@ interface CookieCategoryItem {
   isNecessary?: boolean;
 }
 
-const COOKIE_CATEGORIES: readonly CookieCategoryItem[] = [
-  {
-    id: "necessary",
-    title: "Necessary",
-    description:
-      "Required for core website functionality, security, and storing your cookie consent preferences.",
-    tools: [
-      "Consent preference storage — remembers your selected cookie preferences across keploy.io",
-      "keploy_consent_mode (session cookie) — records whether opt-in or opt-out defaults apply to your visit",
-    ],
-    isNecessary: true,
-  },
-  {
-    id: "analytics",
-    title: "Analytics",
-    description: "Helps us understand how visitors use keploy.io and test website improvements.",
-    tools: [
-      "Google Analytics — website traffic and event measurement",
-      "Microsoft Clarity — session heatmaps and interaction analytics",
-      "Convert — A/B testing experiments on main pages (loads a few seconds after first interaction)",
-      "Keploy Session Telemetry (telemetry.keploy.io) — first-party session analytics",
-      "Keploy UI capture: masked session recording",
-    ],
-  },
-  {
-    id: "marketing",
-    title: "Marketing",
-    description:
-      "Used for advertising measurement, retargeting, and identifying the company or person visiting our website.",
-    tools: [
-      "Meta Pixel — advertising measurement and retargeting",
-      "LinkedIn Insight Tag — advertising measurement and LinkedIn retargeting",
-      "Apollo — company and visitor identification",
-      "RB2B — company and visitor identification",
-      "Vector — company and visitor identification",
-    ],
-  },
-  {
-    id: "functional",
-    title: "Functional",
-    description:
-      "Enables optional interactive features across keploy.io, including support chat, blog reader tools, interactive product demos, and embedded videos. Your choice applies across keploy.io; see the Cookie Policy for details.",
-    tools: [
-      "Chatwoot — support chat widget on keploy.io (loads on first click, key, or tap, or after 60 seconds)",
-      "Google Reader Revenue Manager — reader engagement tools on blog pages",
-      "Storylane — interactive product demo on keploy.io/plugins",
-      "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
-    ],
-  },
-];
+function buildCookieCategories(optInRegions: CookieOptInRegions): readonly CookieCategoryItem[] {
+  return [
+    {
+      id: "necessary",
+      title: "Necessary",
+      description:
+        "Required for core website functionality, security, and storing your cookie consent preferences.",
+      tools: [
+        "Consent preference storage — remembers your selected cookie preferences across keploy.io",
+        optInRegions === "EEA_UK_CH"
+          ? "keploy_consent_mode (session cookie) — records whether opt-in or opt-out defaults apply to your visit"
+          : "keploy_consent_mode (session cookie) — records the consent mode for your visit",
+      ],
+      isNecessary: true,
+    },
+    {
+      id: "analytics",
+      title: "Analytics",
+      description: "Helps us understand how visitors use keploy.io and test website improvements.",
+      tools: [
+        "Google Analytics — website traffic and event measurement",
+        "Microsoft Clarity — session heatmaps and interaction analytics",
+        "Convert — A/B testing experiments on main pages (loads a few seconds after first interaction)",
+        "Keploy Session Telemetry (telemetry.keploy.io) — first-party session analytics",
+        "Keploy UI capture: masked session recording",
+      ],
+    },
+    {
+      id: "marketing",
+      title: "Marketing",
+      description:
+        "Used for advertising measurement, retargeting, and identifying the company or person visiting our website.",
+      tools: [
+        "Meta Pixel — advertising measurement and retargeting",
+        "LinkedIn Insight Tag — advertising measurement and LinkedIn retargeting",
+        "Apollo — company and visitor identification",
+        "RB2B — company and visitor identification",
+        "Vector — company and visitor identification",
+      ],
+    },
+    {
+      id: "functional",
+      title: "Functional",
+      description:
+        "Enables optional interactive features across keploy.io, including support chat, blog reader tools, interactive product demos, and embedded videos. Your choice applies across keploy.io; see the Cookie Policy for details.",
+      tools: [
+        "Chatwoot — support chat widget on keploy.io (loads on first click, key, or tap, or after 60 seconds)",
+        "Google Reader Revenue Manager — reader engagement tools on blog pages",
+        "Storylane — interactive product demo on keploy.io/plugins",
+        "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
+      ],
+    },
+  ];
+}
 
 export default function CookieBanner() {
   const [showBanner, setShowBanner] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
   const [saving, setSaving] = useState(false);
   const [consentMode, setConsentMode] = useState<ConsentMode>("opt_in");
-  const [browserPrivacySignal, setBrowserPrivacySignal] = useState<"gpc" | "dnt" | null>(null);
+  const [browserPrivacySignal, setBrowserPrivacySignal] = useState<"gpc" | null>(null);
   const [choices, setChoices] = useState<OptionalConsentChoices>({
     analytics: false,
     marketing: false,
     functional: false,
   });
+  const optInRegions = resolveCookieOptInRegions();
+  const cookieCategories = buildCookieCategories(optInRegions);
 
-  const syncPrivacySignal = (): "gpc" | "dnt" | null => {
-    const signal: "gpc" | "dnt" | null = isGlobalPrivacyControlEnabled()
-      ? "gpc"
-      : isDoNotTrackEnabled()
-        ? "dnt"
-        : null;
+  const syncPrivacySignal = (): "gpc" | null => {
+    const signal: "gpc" | null = isGlobalPrivacyControlEnabled() ? "gpc" : null;
     setBrowserPrivacySignal(signal);
     return signal;
   };
@@ -109,7 +111,7 @@ export default function CookieBanner() {
     setConsentMode(mode);
     syncPrivacySignal();
 
-    // Actively expire marketing/ad cookies on mount under GPC, DNT, or DNSS.
+    // Actively expire marketing/ad cookies on mount under GPC or DNSS.
     if (marketingOptOutSignal() !== null) {
       expireMarketingCookies();
     }
@@ -353,7 +355,7 @@ export default function CookieBanner() {
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
               <p className="text-sm text-gray-600">
                 {consentMode === "opt_in"
-                  ? resolveCookieOptInRegions() === "EEA_UK_CH"
+                  ? optInRegions === "EEA_UK_CH"
                     ? "In the European Economic Area, the United Kingdom, and Switzerland, or when we cannot tell where you are, optional Analytics, Marketing, and Functional tools are only loaded after you grant consent."
                     : "Optional Analytics, Marketing, and Functional tools are only loaded after you grant consent."
                   : "Optional Analytics, Marketing, and Functional tools are enabled by default and you can opt out or turn any category off here."}
@@ -367,7 +369,7 @@ export default function CookieBanner() {
                 for details.
               </p>
 
-              {COOKIE_CATEGORIES.map((category) => {
+              {cookieCategories.map((category) => {
                 const isMarketingLocked =
                   category.id === "marketing" && browserPrivacySignal !== null;
                 const isChecked = category.isNecessary
@@ -408,9 +410,7 @@ export default function CookieBanner() {
                         data-testid="cookie-marketing-signal-notice"
                         className="mt-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5"
                       >
-                        {browserPrivacySignal === "gpc"
-                          ? "Your browser's Global Privacy Control (GPC) signal is active, so Marketing & Advertising cookies are disabled."
-                          : "Your browser's Do Not Track (DNT) signal is active, so Marketing & Advertising cookies are disabled."}
+                        Your browser&apos;s Global Privacy Control (GPC) signal is active, so Marketing &amp; Advertising cookies are disabled.
                       </p>
                     )}
                     <ul className="mt-2 px-4 py-2 bg-gray-100 text-xs text-gray-700 rounded list-disc list-inside space-y-1">

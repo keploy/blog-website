@@ -193,37 +193,54 @@ test.describe('Keploy UI capture (strict)', () => {
     expect(bodiesOf(eventsOf(batches)).filter((body) => body !== '[MASKED]'), 'no request or response body is recorded').toEqual([]);
   });
 
-  // Pre-import GPC + DNT gate: KeployUICapture checks navigator/cookie privacy
-  // signals before ever fetching @keploy/capture-sdk, so the SDK chunk is never
+  // Pre-import GPC gate: KeployUICapture checks navigator/cookie Global Privacy
+  // Control before ever fetching @keploy/capture-sdk, so the SDK chunk is never
   // imported, nothing is patched, and nothing is posted to the ingest.
-  for (const signal of ['Do Not Track', 'Global Privacy Control'] as const) {
-    test(`a browser that sends ${signal} is not recorded`, async ({ page, baseURL, marker }) => {
-      await recordNatives(page);
-      await page.addInitScript((which) => {
-        if (which === 'Do Not Track') Object.defineProperty(navigator, 'doNotTrack', { get: () => '1' });
-        else Object.defineProperty(navigator, 'globalPrivacyControl', { get: () => true });
-      }, signal);
-      const ingestRequests: string[] = [];
-      page.on('request', (r) => {
-        if (r.url().startsWith(INGEST)) ingestRequests.push(`${r.method()} ${r.url()}`);
-      });
-      // A declined visitor is not a failure: neither the SDK nor the blog's component may warn or err about it.
-      const complaints: string[] = [];
-      page.on('console', (m) => {
-        if (['warning', 'error'].includes(m.type()) && /\[keploy\]|Keploy UI capture/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`);
-      });
-      await page.goto(`${baseURL}/technology`, { waitUntil: 'load' });
-      await openPost(page, page.locator('a[href*="/technology/"]').first());
-      await page.waitForTimeout(3500);
-      // The page's own call goes out as it would without the SDK.
-      const status = await page.evaluate(async (url) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, PROBE);
-      expect(status).toBe(200);
-      expect(await patchedNatives(page), 'fetch, XMLHttpRequest, History and rrweb\'s hooks untouched').toEqual([]);
-      expect(ingestRequests, 'nothing was posted to the ingest').toEqual([]);
-      expect(complaints, 'no warning or error about the decline').toEqual([]);
-      expect(await batchesOf(page, marker), 'and the ingest holds nothing of this browser').toEqual([]);
+  test('a browser that sends Global Privacy Control is not recorded', async ({ page, baseURL, marker }) => {
+    await recordNatives(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'globalPrivacyControl', { get: () => true });
     });
-  }
+    const ingestRequests: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().startsWith(INGEST)) ingestRequests.push(`${r.method()} ${r.url()}`);
+    });
+    // A declined visitor is not a failure: neither the SDK nor the blog's component may warn or err about it.
+    const complaints: string[] = [];
+    page.on('console', (m) => {
+      if (['warning', 'error'].includes(m.type()) && /\[keploy\]|Keploy UI capture/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`);
+    });
+    await page.goto(`${baseURL}/technology`, { waitUntil: 'load' });
+    await openPost(page, page.locator('a[href*="/technology/"]').first());
+    await page.waitForTimeout(3500);
+    // The page's own call goes out as it would without the SDK.
+    const status = await page.evaluate(async (url) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, PROBE);
+    expect(status).toBe(200);
+    expect(await patchedNatives(page), 'fetch, XMLHttpRequest, History and rrweb\'s hooks untouched').toEqual([]);
+    expect(ingestRequests, 'nothing was posted to the ingest').toEqual([]);
+    expect(complaints, 'no warning or error about the decline').toEqual([]);
+    expect(await batchesOf(page, marker), 'and the ingest holds nothing of this browser').toEqual([]);
+  });
+
+  // Do Not Track is ignored (honorPrivacySignals: false on the SDK; only GPC blocks capture).
+  test('a browser that sends Do Not Track is still recorded', async ({ page, baseURL, marker }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'doNotTrack', { get: () => '1' });
+    });
+    const posted = page.waitForResponse((r) => r.url() === INGEST && r.request().method() === 'POST' && r.ok(), {
+      timeout: 30_000,
+    });
+    posted.catch(() => undefined);
+    await page.goto(`${baseURL}/technology`, { waitUntil: 'load' });
+    await openPost(page, page.locator('a[href*="/technology/"]').first());
+    await posted;
+    await expect
+      .poll(async () => (await batchesOf(page, marker)).length, {
+        message: 'DNT-only browser must still be recorded',
+        timeout: 20_000,
+      })
+      .toBeGreaterThan(0);
+  });
 
   test('strict mode records every query value as [REDACTED], names kept, in the page URL and in a call', async ({
     page,

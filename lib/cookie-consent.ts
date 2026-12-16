@@ -5,7 +5,6 @@ export const CONSENT_MODE_COOKIE = "keploy_consent_mode";
 export const CONSENT_CHOICE_COOKIE = "keploy_consent_choice";
 export const DO_NOT_SELL_SHARE_COOKIE = "keploy_do_not_sell_share";
 export const SEC_GPC_COOKIE = "keploy_sec_gpc";
-export const DNT_COOKIE = "keploy_dnt";
 export const UPSTREAM_CONSENT_MODE_HEADER = "x-keploy-upstream-consent-mode";
 export const CONSENT_CHOICE_ENDPOINT = "/consent-choice";
 export const CONSENT_CHANGE_EVENT = "keploy:cookie-consent-changed";
@@ -23,7 +22,7 @@ export type CookieOptInRegions = "EEA_UK_CH" | "NONE";
 export type ConsentMode = "opt_in" | "opt_out";
 export type OptionalConsentCategory = "analytics" | "marketing" | "functional";
 export type ConsentCategory = "necessary" | OptionalConsentCategory;
-export type MarketingOptOutSignal = "gpc" | "dnt" | "dnss" | null;
+export type MarketingOptOutSignal = "gpc" | "dnss" | null;
 export type ConsentSource = "choice" | "default";
 
 export interface OptionalConsentChoices {
@@ -48,17 +47,11 @@ export interface MarketingConsentSignalPayload {
   marketingConsent: boolean;
   consentSource: ConsentSource;
   gpc: boolean;
-  dnt: boolean;
 }
 
 export interface PrivacySignalOptions {
   navigator?: {
     globalPrivacyControl?: unknown;
-    doNotTrack?: unknown;
-    msDoNotTrack?: unknown;
-  } | null;
-  window?: {
-    doNotTrack?: unknown;
   } | null;
   cookieHeader?: string | null;
 }
@@ -461,61 +454,6 @@ export function isGlobalPrivacyControlEnabled(options?: PrivacySignalOptions): b
   return false;
 }
 
-export function isDoNotTrackEnabled(options?: PrivacySignalOptions): boolean {
-  const nav =
-    options?.navigator !== undefined
-      ? options.navigator
-      : typeof navigator !== "undefined"
-        ? (navigator as PrivacySignalOptions["navigator"])
-        : null;
-  const win =
-    options?.window !== undefined
-      ? options.window
-      : typeof window !== "undefined"
-        ? (window as unknown as PrivacySignalOptions["window"])
-        : null;
-
-  try {
-    if (nav) {
-      const dnt = nav.doNotTrack;
-      if (dnt === "1" || dnt === "yes") return true;
-    }
-  } catch {
-    return true;
-  }
-
-  try {
-    if (nav) {
-      const msDnt = nav.msDoNotTrack;
-      if (msDnt === "1") return true;
-    }
-  } catch {
-    return true;
-  }
-
-  try {
-    if (win) {
-      const winDnt = win.doNotTrack;
-      if (winDnt === "1") return true;
-    }
-  } catch {
-    return true;
-  }
-
-  try {
-    const cookieHeader =
-      options?.cookieHeader !== undefined ? options.cookieHeader : getDocumentCookieSafe();
-    if (cookieHeader === null) return true;
-    if (readCookieValues(cookieHeader, DNT_COOKIE).some((v) => v === "1")) {
-      return true;
-    }
-  } catch {
-    return true;
-  }
-
-  return false;
-}
-
 export function isDoNotSellOrShareEnabled(cookieHeader?: string | null): boolean {
   try {
     const raw = cookieHeader !== undefined ? cookieHeader : getDocumentCookieSafe();
@@ -531,20 +469,12 @@ export function isDoNotSellOrShareEnabled(cookieHeader?: string | null): boolean
 }
 
 /**
- * Canonical marketing opt-out signal helper (strict precedence: gpc > dnt > dnss).
+ * Canonical marketing opt-out signal helper (strict precedence: gpc > dnss).
  */
 export function marketingOptOutSignal(options?: PrivacySignalOptions): MarketingOptOutSignal {
   if (isGlobalPrivacyControlEnabled(options)) return "gpc";
-  if (isDoNotTrackEnabled(options)) return "dnt";
   if (isDoNotSellOrShareEnabled(options?.cookieHeader)) return "dnss";
   return null;
-}
-
-/**
- * Returns true when browser GPC or DNT is active (used by KeployUICapture pre-import gate).
- */
-export function isPrivacySignalEnabled(options?: PrivacySignalOptions): boolean {
-  return isGlobalPrivacyControlEnabled(options) || isDoNotTrackEnabled(options);
 }
 
 /**
@@ -1023,10 +953,9 @@ export async function applyConsentChoices(
 ): Promise<CookieConsentPreferences> {
   const effective: OptionalConsentChoices = {
     analytics: Boolean(choices.analytics),
-    marketing:
-      isGlobalPrivacyControlEnabled() || isDoNotTrackEnabled()
-        ? false
-        : Boolean(choices.marketing),
+    marketing: isGlobalPrivacyControlEnabled()
+      ? false
+      : Boolean(choices.marketing),
     functional: Boolean(choices.functional),
   };
 
@@ -1278,7 +1207,6 @@ export function getMarketingConsentSignalPayload(
   options?: CategoryAllowedOptions
 ): MarketingConsentSignalPayload {
   const gpc = isGlobalPrivacyControlEnabled(options);
-  const dnt = isDoNotTrackEnabled(options);
   const cookieHeader =
     options?.cookieHeader !== undefined ? options.cookieHeader : getDocumentCookieSafe();
   const cookieChoice = parseConsentChoiceCookies(cookieHeader);
@@ -1298,7 +1226,6 @@ export function getMarketingConsentSignalPayload(
     marketingConsent,
     consentSource: hasExplicitChoice ? "choice" : "default",
     gpc,
-    dnt,
   };
 }
 

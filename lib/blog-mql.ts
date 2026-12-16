@@ -21,7 +21,7 @@ export interface BlogLead {
  *
  * Security: requests MUST stay non-credentialed (never credentials: 'include')
  * so cross-subdomain session cookies are never exposed to telemetry.keploy.io.
- * Consent and GPC/DNT state are transmitted explicitly in the JSON body.
+ * Consent and GPC state are transmitted explicitly in the JSON body.
  */
 // Server-side field caps (telemetry validateBlogMQLRequest) — an over-limit
 // field rejects the WHOLE lead with a 400, so truncate client-side instead of
@@ -56,7 +56,6 @@ export function sendBlogLead(lead: BlogLead): void {
   payload.marketingConsent = consentSignals.marketingConsent;
   payload.consentSource = consentSignals.consentSource;
   payload.gpc = consentSignals.gpc;
-  payload.dnt = consentSignals.dnt;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
