@@ -387,11 +387,27 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     assert.equal(typeof consent.parseConsentChoiceCookies, "function");
     assert.equal(typeof consent.applyDoNotSellOrShare, "function");
 
-    // Refusal 0 wins across duplicate cookies.
-    const merged = consent.parseConsentChoiceCookies(
+    // Refusal 0 wins across duplicate cookies in BOTH orders ("1" before "0" AND "0" before "1").
+    const mergedOneBeforeZero = consent.parseConsentChoiceCookies(
       "keploy_consent_choice=v1:a1m1f1; keploy_consent_choice=v1:a0m1f1"
     );
-    assert.deepEqual(merged, { analytics: false, marketing: true, functional: true });
+    assert.deepEqual(mergedOneBeforeZero, { analytics: false, marketing: true, functional: true });
+    const mergedZeroBeforeOne = consent.parseConsentChoiceCookies(
+      "keploy_consent_choice=v1:a0m1f1; keploy_consent_choice=v1:a1m1f1"
+    );
+    assert.deepEqual(mergedZeroBeforeOne, { analytics: false, marketing: true, functional: true });
+    assert.deepEqual(
+      consent.parseConsentChoiceCookies(
+        "keploy_consent_choice=v1:a1m0f1; keploy_consent_choice=v1:a1m1f1"
+      ),
+      { analytics: true, marketing: false, functional: true }
+    );
+    assert.deepEqual(
+      consent.parseConsentChoiceCookies(
+        "keploy_consent_choice=v1:a1m1f0; keploy_consent_choice=v1:a1m1f1"
+      ),
+      { analytics: true, marketing: true, functional: false }
+    );
 
     // Cookie a0 beats older localStorage cookieConsent true!
     const localAllTrue = JSON.stringify({
@@ -528,7 +544,10 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     const trackingFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
       calls += 1;
       bodies.push(JSON.parse(String(init?.body)));
-      return new Response("{}", { status: 200 });
+      return new Response(JSON.stringify({ forward: "none" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }) as unknown as typeof fetch;
 
     const first = await consent.mirrorLocalRefusalsToCookieOnce({
@@ -548,7 +567,7 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     consent.resetConsentMirrorGuardForTests();
   });
 
-  it("F3: retries refusal POST /consent-choice across loads on forward: failed or error, clears on forward: ok or missing forward, and never fabricates true grants", async () => {
+  it("F3: fails closed on forward: failed, non-JSON 200, 200 missing forward, or error; retries merged refusal until forward: ok or none without fabricating grants", async () => {
     assert.equal(typeof consent.isConsentForwardPending, "function");
     consent.resetConsentMirrorGuardForTests();
 
@@ -609,45 +628,89 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
     assert.equal(thirdLoad, false);
     assert.equal(postBodies.length, 2);
 
-    // Step 4: Network error sets pending flag; 200 without forward field (pre-PR-3a-code landing)
-    // is treated as "none" and clears pending flag so it never retries forever.
-    const storage2 = makeStorage();
-    await consent.applyDoNotSellOrShare({
-      storage: storage2,
-      cookieHeader: "keploy_consent_mode=opt_out",
-      fetchImpl: (async () => {
-        throw new Error("offline");
-      }) as unknown as typeof fetch,
-    });
-    assert.equal(storage2.getItem("keploy_consent_forward_pending_v1"), "1");
+    // Step 4: Fail-closed 200 without valid forward (BOTH non-JSON 200 AND 200 {} missing forward)
+    // counts as FAILED: keeps pending flag = "1" AND writes .keploy.io JS fallback cookie!
+    await withMockBrowser(
+      {
+        cookie: "keploy_consent_mode=opt_out",
+        hostname: "keploy.io",
+        protocol: "https:",
+      },
+      async ({ cookieWrites, storage: browserStorage }) => {
+        // 4a. 200 {} (missing forward) -> pending flag "1" + .keploy.io fallback cookie.
+        await consent.applyDoNotSellOrShare({
+          storage: browserStorage,
+          cookieHeader: "keploy_consent_mode=opt_out",
+          fetchImpl: (async () =>
+            new Response(JSON.stringify({}), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })) as unknown as typeof fetch,
+        });
+        assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), "1");
+        assert.ok(
+          cookieWrites.some(
+            (c) => c.includes("keploy_consent_choice=v1:a-m0f-") && c.includes("Domain=.keploy.io")
+          ),
+          "200 {} missing forward must write .keploy.io JS fallback cookie"
+        );
+        assert.ok(
+          cookieWrites.some(
+            (c) => c.includes("keploy_do_not_sell_share=1") && c.includes("Domain=.keploy.io")
+          )
+        );
 
-    consent.resetConsentMirrorGuardForTests();
-    let legacyCalls = 0;
-    const legacyFetch = (async () => {
-      legacyCalls += 1;
-      return new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    }) as unknown as typeof fetch;
+        // 4b. Non-JSON 200 (e.g. HTML response) -> pending flag stays "1" + .keploy.io fallback cookie.
+        cookieWrites.length = 0;
+        consent.resetConsentMirrorGuardForTests();
+        const retriedNonJson = await consent.mirrorLocalRefusalsToCookieOnce({
+          storage: browserStorage,
+          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
+          fetchImpl: (async () =>
+            new Response("<html>ok</html>", {
+              status: 200,
+              headers: { "Content-Type": "text/html" },
+            })) as unknown as typeof fetch,
+        });
+        assert.equal(retriedNonJson, true);
+        assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), "1");
+        assert.ok(
+          cookieWrites.some(
+            (c) => c.includes("keploy_consent_choice=v1:a-m0f-") && c.includes("Domain=.keploy.io")
+          ),
+          "non-JSON 200 must write .keploy.io JS fallback cookie"
+        );
 
-    const retriedLegacy = await consent.mirrorLocalRefusalsToCookieOnce({
-      storage: storage2,
-      cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
-      fetchImpl: legacyFetch,
-    });
-    assert.equal(retriedLegacy, true);
-    assert.equal(legacyCalls, 1);
-    assert.equal(storage2.getItem("keploy_consent_forward_pending_v1"), null);
+        // 4c. Subsequent load receiving 200 { forward: "none" } clears pending flag and stops retrying.
+        consent.resetConsentMirrorGuardForTests();
+        let validCalls = 0;
+        const validFetch = (async () => {
+          validCalls += 1;
+          return new Response(JSON.stringify({ forward: "none" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }) as unknown as typeof fetch;
 
-    consent.resetConsentMirrorGuardForTests();
-    const afterLegacy = await consent.mirrorLocalRefusalsToCookieOnce({
-      storage: storage2,
-      cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
-      fetchImpl: legacyFetch,
-    });
-    assert.equal(afterLegacy, false);
-    assert.equal(legacyCalls, 1);
+        const retriedValid = await consent.mirrorLocalRefusalsToCookieOnce({
+          storage: browserStorage,
+          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
+          fetchImpl: validFetch,
+        });
+        assert.equal(retriedValid, true);
+        assert.equal(validCalls, 1);
+        assert.equal(browserStorage.getItem("keploy_consent_forward_pending_v1"), null);
+
+        consent.resetConsentMirrorGuardForTests();
+        const afterValid = await consent.mirrorLocalRefusalsToCookieOnce({
+          storage: browserStorage,
+          cookieHeader: "keploy_consent_mode=opt_out; keploy_consent_choice=v1:a-m0f-; keploy_do_not_sell_share=1",
+          fetchImpl: validFetch,
+        });
+        assert.equal(afterValid, false);
+        assert.equal(validCalls, 1);
+      }
+    );
     consent.resetConsentMirrorGuardForTests();
   });
 
@@ -873,5 +936,63 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       if (prevRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
       else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = prevRegions;
     }
+  });
+
+  it("CookieBanner public modal copy omits internal tracking/measurement IDs and storage keys", () => {
+    const bannerPath = path.resolve(process.cwd(), "components/CookieBanner.tsx");
+    const bannerSrc = fs.readFileSync(bannerPath, "utf8");
+    for (const forbidden of [
+      "G-TLL6DW2H6N",
+      "G-GYS09X6KHS",
+      "iu0391ggta",
+      "jymj0ktwcp",
+      "3176938",
+      "6644a0d6a54b5b0438c841cc",
+      "cookieConsent",
+      "cookie_notice_dismissed_v1",
+      "keploy_consent_forward_pending_v1",
+    ]) {
+      assert.equal(
+        bannerSrc.includes(forbidden),
+        false,
+        `CookieBanner.tsx must not expose internal tracking ID or storage key: ${forbidden}`
+      );
+    }
+  });
+
+  it("mergeConsentChoicePatch: non-live true NEVER turns a 0 refusal bit back into 1", () => {
+    const existing = { analytics: false, marketing: false, functional: null };
+    const nonLiveDefault = consent.mergeConsentChoicePatch(existing, {
+      analytics: true,
+      marketing: true,
+      functional: true,
+    });
+    assert.deepEqual(
+      nonLiveDefault,
+      { analytics: false, marketing: false, functional: true },
+      "non-live true (omitted allowGrantOverride) must never flip a 0 refusal to 1"
+    );
+
+    const nonLiveExplicitFalse = consent.mergeConsentChoicePatch(
+      existing,
+      { analytics: true, marketing: true, functional: true },
+      { allowGrantOverride: false }
+    );
+    assert.deepEqual(
+      nonLiveExplicitFalse,
+      { analytics: false, marketing: false, functional: true },
+      "non-live true (allowGrantOverride: false) must never flip a 0 refusal to 1"
+    );
+
+    const liveGrant = consent.mergeConsentChoicePatch(
+      existing,
+      { analytics: true, marketing: true, functional: true },
+      { allowGrantOverride: true }
+    );
+    assert.deepEqual(
+      liveGrant,
+      { analytics: true, marketing: true, functional: true },
+      "explicit live grant (allowGrantOverride: true) may turn 0 into 1"
+    );
   });
 });

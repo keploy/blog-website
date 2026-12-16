@@ -98,8 +98,8 @@ async function assertPreferencesModalDisclosures(page: Page): Promise<void> {
   const modalText = await dialog.innerText();
   for (const expectedText of [
     "Your preferences apply across keploy.io",
-    "Google Analytics (G-TLL6DW2H6N on main/tool pages; G-GYS09X6KHS on blog pages)",
-    "Microsoft Clarity",
+    "Google Analytics — website traffic and event measurement",
+    "Microsoft Clarity — session heatmaps and interaction analytics",
     "Convert",
     "Keploy Session Telemetry (telemetry.keploy.io)",
     "Keploy UI capture: masked session recording",
@@ -114,6 +114,17 @@ async function assertPreferencesModalDisclosures(page: Page): Promise<void> {
     "YouTube (privacy-enhanced) — embedded videos on keploy.io/thank-you and keploy.io/affiliates-program",
   ]) {
     expect(modalText, `Preferences modal must disclose site-wide scope/tool: ${expectedText}`).toContain(expectedText);
+  }
+  for (const forbidden of [
+    "G-TLL6DW2H6N",
+    "G-GYS09X6KHS",
+    "iu0391ggta",
+    "jymj0ktwcp",
+    "cookieConsent",
+    "cookie_notice_dismissed_v1",
+    "keploy_consent_forward_pending_v1",
+  ]) {
+    expect(modalText, `Preferences modal must not expose internal ID/storage key: ${forbidden}`).not.toContain(forbidden);
   }
   const policyLink = dialog.locator('a[href="https://keploy.io/legal/cookie-policy"]');
   await expect(policyLink).toBeVisible();

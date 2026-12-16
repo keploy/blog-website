@@ -876,7 +876,7 @@ export async function postConsentChoice(
 
   const fetchFn = options?.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
   let serverPersisted = false;
-  let forwardStatus: ConsentForwardStatus = "none";
+  let forwardStatus: ConsentForwardStatus = "failed";
   if (fetchFn) {
     try {
       const res = await fetchFn(CONSENT_CHOICE_ENDPOINT, {
@@ -885,21 +885,25 @@ export async function postConsentChoice(
         credentials: "same-origin",
         body: JSON.stringify(requestBody),
       });
-      serverPersisted = res.ok;
       if (res.ok) {
         try {
           const data = (await res.json()) as { forward?: unknown } | null;
-          if (data && data.forward === "failed") {
-            forwardStatus = "failed";
-          } else if (data && data.forward === "ok") {
-            forwardStatus = "ok";
+          if (
+            data &&
+            (data.forward === "ok" || data.forward === "none" || data.forward === "failed")
+          ) {
+            serverPersisted = true;
+            forwardStatus = data.forward;
           } else {
-            // Treat missing/undefined forward on a 200 response as "none" so
-            // pre-PR-3a-code landing does not retry forever.
-            forwardStatus = "none";
+            // Fail closed: a 200 lacking a valid forward value ("ok" | "none" | "failed")
+            // counts as failed -> persist pending retry flag AND write fallback cookie.
+            serverPersisted = false;
+            forwardStatus = "failed";
           }
         } catch {
-          forwardStatus = "none";
+          // Fail closed: non-JSON 200 counts as failed -> fallback cookie + pending retry flag.
+          serverPersisted = false;
+          forwardStatus = "failed";
         }
       }
     } catch {

@@ -47,8 +47,8 @@ const COOKIE_CATEGORIES: readonly CookieCategoryItem[] = [
     title: "Analytics",
     description: "Helps us understand how visitors use keploy.io and test website improvements.",
     tools: [
-      "Google Analytics (G-TLL6DW2H6N on main/tool pages; G-GYS09X6KHS on blog pages) — website traffic and event measurement",
-      "Microsoft Clarity (iu0391ggta on main/tool pages; jymj0ktwcp on blog pages) — session heatmaps and interaction analytics",
+      "Google Analytics — website traffic and event measurement",
+      "Microsoft Clarity — session heatmaps and interaction analytics",
       "Convert — A/B testing experiments on main pages (loads a few seconds after first interaction)",
       "Keploy Session Telemetry (telemetry.keploy.io) — first-party session analytics",
       "Keploy UI capture: masked session recording",
