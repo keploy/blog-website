@@ -6,6 +6,7 @@ import {
   UPSTREAM_CONSENT_MODE_HEADER,
   readCookieValues,
   resolveConsentModeFromHeaders,
+  resolveCookieOptInRegions,
 } from "./lib/cookie-consent";
 
 const NO_STORE_CACHE_CONTROL = "private, no-store, no-cache, must-revalidate";
@@ -74,10 +75,22 @@ export async function middleware(request: NextRequest) {
     const hasUpstreamWriter = request.headers.get(UPSTREAM_CONSENT_MODE_HEADER) !== null;
     if (!hasUpstreamWriter) {
       const trustedCloudFront = await isTrustedCloudFrontRequest(request.headers);
-      const mode = resolveConsentModeFromHeaders(request.headers, { trustedCloudFront });
+      let mode = resolveConsentModeFromHeaders(request.headers, { trustedCloudFront });
       const secure = isSecureRequest(request);
       const cookieHeader = request.headers.get("cookie") ?? "";
       const incomingModeValues = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+
+      // Without a trusted CloudFront secret (e.g. secret-free CloudFront /blog* route),
+      // preserve a valid single incoming keploy_consent_mode cookie set by a prior
+      // landing page instead of overwriting opt_out back to opt_in.
+      if (
+        !trustedCloudFront &&
+        resolveCookieOptInRegions() !== "NONE" &&
+        incomingModeValues.length === 1 &&
+        (incomingModeValues[0] === "opt_in" || incomingModeValues[0] === "opt_out")
+      ) {
+        mode = incomingModeValues[0];
+      }
 
       // Write keploy_consent_mode ONLY when hit directly (no upstream writer) AND
       // incoming cookie is absent, differs, or has conflicting duplicates.

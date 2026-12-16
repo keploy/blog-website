@@ -1081,4 +1081,102 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       "explicit live grant (allowGrantOverride: true) may turn 0 into 1"
     );
   });
+
+  it("ignores x-vercel-ip-country on CloudFront requests without trusted secret and preserves valid single keploy_consent_mode cookie", async () => {
+    const prevSecret = process.env.CLOUDFRONT_ORIGIN_SECRET;
+    const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+    process.env.CLOUDFRONT_ORIGIN_SECRET = "prod-cf-secret";
+    process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
+    try {
+      // 1. CloudFront-proxied request without trusted secret (x-amz-cf-id or Via: CloudFront)
+      // ignores x-vercel-ip-country (CloudFront POP IP) and fails closed to null / opt_in.
+      const cfNoSecret = new Headers({
+        "x-amz-cf-id": "cf-blog-req-123",
+        "x-vercel-ip-country": "US",
+        "cloudfront-viewer-country": "US",
+      });
+      assert.equal(consent.readTrustedPlatformGeoCountry(cfNoSecret, { trustedCloudFront: false }), null);
+      assert.equal(consent.resolveConsentModeFromHeaders(cfNoSecret, { trustedCloudFront: false }), "opt_in");
+
+      const viaCf = new Headers({
+        via: "2.0 d111111abcdef8.cloudfront.net (CloudFront)",
+        "x-vercel-ip-country": "US",
+      });
+      assert.equal(consent.readTrustedPlatformGeoCountry(viaCf, { trustedCloudFront: false }), null);
+      assert.equal(consent.resolveConsentModeFromHeaders(viaCf, { trustedCloudFront: false }), "opt_in");
+
+      // 2. Trusted CloudFront with missing CloudFront-Viewer-Country never falls through to x-vercel-ip-country.
+      const cfMissingCountry = new Headers({
+        "x-vercel-ip-country": "US",
+      });
+      assert.equal(consent.readTrustedPlatformGeoCountry(cfMissingCountry, { trustedCloudFront: true }), null);
+
+      // 3. Direct non-CloudFront hit (no x-amz-cf-id / Via CloudFront) still trusts x-vercel-ip-country.
+      const directPreview = new Headers({ "x-vercel-ip-country": "US" });
+      assert.equal(consent.readTrustedPlatformGeoCountry(directPreview, { trustedCloudFront: false }), "US");
+      assert.equal(consent.resolveConsentModeFromHeaders(directPreview, { trustedCloudFront: false }), "opt_out");
+
+      // 4. First-hit /blog via CloudFront without secret fails closed to keploy_consent_mode=opt_in.
+      const firstHitRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog",
+        nextUrl: { pathname: "/blog", protocol: "https:" },
+        headers: new Headers({
+          "x-amz-cf-id": "cf-blog-first-hit",
+          "x-vercel-ip-country": "US",
+          "cloudfront-viewer-country": "US",
+        }),
+      } as never);
+      assert.equal(
+        firstHitRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+        "opt_in",
+        "first-hit /blog via CloudFront without secret must fail closed to opt_in"
+      );
+
+      // 5. Returning visitor with single valid keploy_consent_mode=opt_out (set by a prior landing page)
+      // keeps opt_out without overwriting the cookie.
+      const returningRes = await middleware({
+        method: "GET",
+        url: "https://keploy.io/blog/community/post",
+        nextUrl: { pathname: "/blog/community/post", protocol: "https:" },
+        headers: new Headers({
+          "x-amz-cf-id": "cf-blog-returning",
+          "x-vercel-ip-country": "DE",
+          cookie: `${consent.CONSENT_MODE_COOKIE}=opt_out`,
+        }),
+      } as never);
+      assert.equal(
+        returningRes.cookies.get(consent.CONSENT_MODE_COOKIE),
+        undefined,
+        "/blog without secret must preserve single valid keploy_consent_mode=opt_out without overwriting"
+      );
+
+      // 6. Conflicting duplicate or invalid keploy_consent_mode cookies fail closed to opt_in.
+      for (const badCookie of [
+        `${consent.CONSENT_MODE_COOKIE}=opt_out; ${consent.CONSENT_MODE_COOKIE}=opt_in`,
+        `${consent.CONSENT_MODE_COOKIE}=invalid`,
+      ]) {
+        const badRes = await middleware({
+          method: "GET",
+          url: "https://keploy.io/blog",
+          nextUrl: { pathname: "/blog", protocol: "https:" },
+          headers: new Headers({
+            "x-amz-cf-id": "cf-blog-bad-cookie",
+            "x-vercel-ip-country": "US",
+            cookie: badCookie,
+          }),
+        } as never);
+        assert.equal(
+          badRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value,
+          "opt_in",
+          `bad cookie (${badCookie}) must fail closed to opt_in`
+        );
+      }
+    } finally {
+      if (prevSecret === undefined) delete process.env.CLOUDFRONT_ORIGIN_SECRET;
+      else process.env.CLOUDFRONT_ORIGIN_SECRET = prevSecret;
+      if (prevRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+      else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = prevRegions;
+    }
+  });
 });

@@ -156,11 +156,30 @@ export function normalizeGeoCountry(countryCode: unknown): string {
 }
 
 /**
+ * Detects whether a request traversed Amazon CloudFront (even on routes where
+ * CloudFront intentionally omits X-Keploy-Origin-Secret, such as /blog*).
+ */
+export function isCloudFrontProxiedRequest(headers: Pick<Headers, "get">): boolean {
+  const cfId = headers.get("x-amz-cf-id");
+  if (typeof cfId === "string" && cfId.trim() !== "") {
+    return true;
+  }
+  const via = headers.get("via");
+  if (typeof via === "string" && via.toLowerCase().includes("cloudfront")) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Read trusted platform viewer geo country.
  * - NEVER trusts spoofable cf-ipcountry.
  * - Trusts CloudFront-Viewer-Country ONLY when caller verified X-Keploy-Origin-Secret
- *   (trustedCloudFront === true).
- * - Otherwise trusts x-vercel-ip-country ONLY.
+ *   (trustedCloudFront === true); never falls through to x-vercel-ip-country when true.
+ * - Fails closed (returns null) when trustedCloudFront is false AND the request arrived
+ *   via CloudFront (x-amz-cf-id or Via: ... CloudFront), because Vercel populates
+ *   x-vercel-ip-country from CloudFront's edge POP IP rather than the visitor IP.
+ * - Otherwise trusts x-vercel-ip-country ONLY (direct Vercel preview / non-CloudFront).
  * - Fails closed (returns null) on missing, empty, or invalid country values.
  */
 export function readTrustedPlatformGeoCountry(
@@ -169,12 +188,15 @@ export function readTrustedPlatformGeoCountry(
 ): string | null {
   if (options?.trustedCloudFront === true) {
     const cfViewer = headers.get("cloudfront-viewer-country");
-    if (cfViewer !== null) {
-      const trimmed = cfViewer.trim();
-      if (trimmed === "") return null;
-      const norm = normalizeGeoCountry(trimmed);
-      return norm === REGION_UNKNOWN ? null : norm;
-    }
+    if (cfViewer === null) return null;
+    const trimmed = cfViewer.trim();
+    if (trimmed === "") return null;
+    const norm = normalizeGeoCountry(trimmed);
+    return norm === REGION_UNKNOWN ? null : norm;
+  }
+
+  if (isCloudFrontProxiedRequest(headers)) {
+    return null;
   }
 
   const vercelCountry = headers.get("x-vercel-ip-country");
