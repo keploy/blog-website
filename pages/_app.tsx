@@ -1,5 +1,5 @@
 import { AppProps } from 'next/app';
-import { Baloo_2, DM_Sans, Lexend } from 'next/font/google';
+import localFont from 'next/font/local';
 import '../styles/index.css';
 import Router from "next/router";
 import Script from 'next/script';
@@ -23,26 +23,50 @@ const Announcements = dynamic(
   { ssr: false }
 );
 
-const baloo2 = Baloo_2({
-  subsets: ['latin'],
-  weight: ['400', '600', '700', '800'],
+// Self-hosted variable WOFF2 files (latin subset, SIL OFL 1.1; see
+// styles/fonts/LICENSE.txt) avoid build-time fetches to Google Fonts.
+const baloo2 = localFont({
+  src: [
+    {
+      path: '../styles/fonts/baloo-2-latin.woff2',
+      weight: '400 800',
+      style: 'normal',
+    },
+  ],
   variable: '--font-baloo',
   display: 'swap',
+  fallback: ['sans-serif'],
 });
 
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '700', '800'],
-  style: ['normal', 'italic'],
+const dmSans = localFont({
+  src: [
+    {
+      path: '../styles/fonts/dm-sans-latin-normal.woff2',
+      weight: '400 800',
+      style: 'normal',
+    },
+    {
+      path: '../styles/fonts/dm-sans-latin-italic.woff2',
+      weight: '400 800',
+      style: 'italic',
+    },
+  ],
   variable: '--font-dm-sans',
   display: 'swap',
+  fallback: ['sans-serif'],
 });
 
-const lexend = Lexend({
-  subsets: ['latin'],
-  weight: ['500', '700', '800'],
+const lexend = localFont({
+  src: [
+    {
+      path: '../styles/fonts/lexend-latin.woff2',
+      weight: '500 800',
+      style: 'normal',
+    },
+  ],
   variable: '--font-lexend',
   display: 'swap',
+  fallback: ['sans-serif'],
   // Lexend is used only by the InlinePromoCard, which is dynamically imported
   // deep in the article body (below the fold). Don't preload it — that would
   // put its font files on the critical path on post pages for content the user
