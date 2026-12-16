@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { useCategoryConsent } from '../hooks/useCookieConsent';
+import { isPrivacySignalEnabled } from '../lib/cookie-consent';
 
 /*
  * keploy.io/blog recorded with Keploy's own UI capture, in its strictest form.
@@ -33,7 +35,13 @@ type IdleWindow = Window & {
 };
 
 export default function KeployUICapture(): null {
+  const analyticsAllowed = useCategoryConsent('analytics');
+
   useEffect(() => {
+    if (!analyticsAllowed) return undefined;
+    // Pre-import GPC + DNT gate: never fetch or initialize @keploy/capture-sdk
+    // when Global Privacy Control or Do Not Track is active (or getters throw).
+    if (isPrivacySignalEnabled()) return undefined;
     const apiKey = process.env.NEXT_PUBLIC_KEPLOY_UI_CAPTURE_API_KEY ?? '';
     if (!apiKey) return undefined;
     const endpoint = process.env.NEXT_PUBLIC_KEPLOY_UI_CAPTURE_ENDPOINT || DEFAULT_UI_CAPTURE_ENDPOINT;
@@ -41,6 +49,7 @@ export default function KeployUICapture(): null {
     let stop: (() => void) | undefined;
 
     const start = () => {
+      if (cancelled || isPrivacySignalEnabled()) return;
       import('@keploy/capture-sdk')
         .then(async ({ KeployCapture }) => {
           if (cancelled) return;
@@ -77,6 +86,6 @@ export default function KeployUICapture(): null {
       if (timer !== undefined) window.clearTimeout(timer);
       stop?.();
     };
-  }, []);
+  }, [analyticsAllowed]);
   return null;
 }

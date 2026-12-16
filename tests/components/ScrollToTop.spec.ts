@@ -2,6 +2,21 @@ import { test, expect } from '@playwright/test';
 
 test.describe('ScrollToTop Component', () => {
     test.beforeEach(async ({ page, baseURL }) => {
+        // Seed stored consent so the fixed bottom CookieBanner does not
+        // intercept clicks on the bottom-right ScrollToTop button.
+        await page.addInitScript(() => {
+            window.localStorage.setItem(
+                'cookieConsent',
+                JSON.stringify({
+                    version: 1,
+                    necessary: true,
+                    analytics: false,
+                    marketing: false,
+                    functional: false,
+                    updatedAt: new Date().toISOString(),
+                }),
+            );
+        });
         await page.goto(baseURL ? `${baseURL}/technology` : 'http://localhost:3000/blog/technology');
         await page.waitForLoadState('domcontentloaded');
 

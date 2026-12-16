@@ -1,3 +1,5 @@
+import { getMarketingConsentSignalPayload } from './cookie-consent';
+
 export interface BlogLead {
   email: string;
   name?: string;
@@ -16,6 +18,10 @@ export interface BlogLead {
  * (verified server-side via reCAPTCHA Enterprise assessments). Never blocks
  * or fails the caller's flow: a lost MQL is preferable to a broken UX.
  * keepalive lets the request survive navigation.
+ *
+ * Security: requests MUST stay non-credentialed (never credentials: 'include')
+ * so cross-subdomain session cookies are never exposed to telemetry.keploy.io.
+ * Consent and GPC/DNT state are transmitted explicitly in the JSON body.
  */
 // Server-side field caps (telemetry validateBlogMQLRequest) — an over-limit
 // field rejects the WHOLE lead with a 400, so truncate client-side instead of
@@ -40,16 +46,23 @@ export function sendBlogLead(lead: BlogLead): void {
     }
     return;
   }
-  const payload: Record<string, string> = {};
+  const payload: Record<string, string | boolean> = {};
   for (const [field, value] of Object.entries(lead)) {
     if (value === undefined) continue;
     const cap = FIELD_CAPS[field as keyof BlogLead];
     payload[field] = cap ? String(value).slice(0, cap) : String(value);
   }
+  const consentSignals = getMarketingConsentSignalPayload();
+  payload.marketingConsent = consentSignals.marketingConsent;
+  payload.consentSource = consentSignals.consentSource;
+  payload.gpc = consentSignals.gpc;
+  payload.dnt = consentSignals.dnt;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   fetch(`${base}/blog-mql`, {
     method: 'POST',
+    credentials: 'omit',
     headers: { 'Content-Type': 'application/json' },
     signal: controller.signal,
     keepalive: true,

@@ -7,6 +7,21 @@ if (!URL.canParse(process.env.WORDPRESS_API_URL)) {
 
 const { blogRedirects } = require('./config/blog-redirects')
 
+// Fail-closed region switch validation: unset or "" fails closed to "EEA_UK_CH"
+// at runtime; any other non-empty value besides "EEA_UK_CH" or "NONE" is a
+// misconfiguration and must fail the build.
+const cookieOptInRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS
+if (
+  cookieOptInRegions !== undefined &&
+  cookieOptInRegions !== '' &&
+  cookieOptInRegions !== 'EEA_UK_CH' &&
+  cookieOptInRegions !== 'NONE'
+) {
+  throw new Error(
+    `NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS must be "EEA_UK_CH" or "NONE" when set; got "${cookieOptInRegions}".`
+  )
+}
+
 // Keploy UI capture posts to its ingest endpoint (components/KeployUICapture.tsx):
 // production's api.keploy.io, or the endpoint this build was configured with.
 const uiCaptureIngestEndpoint =
