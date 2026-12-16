@@ -278,6 +278,30 @@ export function readCookieValues(
   return values;
 }
 
+/**
+ * Read raw cookie values without trimming whitespace, stripping quotes, or
+ * percent-decoding (used for strict literal matching of keploy_consent_mode).
+ */
+export function readRawCookieValues(
+  cookieHeader: string | null | undefined,
+  name: string
+): string[] {
+  if (typeof cookieHeader !== "string" || cookieHeader === "") {
+    return [];
+  }
+  const values: string[] = [];
+  const parts = cookieHeader.split(";");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== name) continue;
+    values.push(part.slice(idx + 1));
+  }
+  return values;
+}
+
 function getDocumentCookieSafe(): string | null {
   try {
     if (typeof document === "undefined") return "";
@@ -291,10 +315,10 @@ function getDocumentCookieSafe(): string | null {
  * Duplicate-scanning fail-closed parser for keploy_consent_mode:
  * - Missing or empty -> "opt_in"
  * - Any duplicate with value !== "opt_out" -> "opt_in" (opt_in wins)
- * - Only returns "opt_out" when at least one cookie exists and ALL equal "opt_out".
+ * - Only returns "opt_out" when at least one cookie exists and ALL equal exact literal "opt_out".
  */
 export function parseConsentModeCookie(cookieHeader: string | null | undefined): ConsentMode {
-  const values = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+  const values = readRawCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
   if (values.length === 0) {
     return "opt_in";
   }
@@ -315,7 +339,7 @@ export function getClientConsentMode(options?: {
   if (cookieHeader === null) {
     return "opt_in";
   }
-  const values = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+  const values = readRawCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
   if (values.length > 0) {
     return parseConsentModeCookie(cookieHeader);
   }

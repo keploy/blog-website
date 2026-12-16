@@ -1014,4 +1014,116 @@ test.describe("blog-website cookie consent gating", () => {
       await context.close();
     }
   });
+
+  test("CloudFront-proxied /blog (x-amz-cf-id): first hit fails closed to opt_in, returning US POP keeps opt_out, and EEA POP vetoes stale opt_out", async ({
+    browser,
+    baseURL,
+  }) => {
+    // 1. First hit via CloudFront without secret (no cookie, even with US POP header):
+    // middleware sets keploy_consent_mode=opt_in, opt-in banner shows, zero trackers load.
+    const firstHitCtx = await (browser as Browser).newContext({
+      ...devices["Desktop Chrome"],
+      baseURL,
+      extraHTTPHeaders: {
+        "x-amz-cf-id": "cf-e2e-probe",
+        "x-vercel-ip-country": "US",
+      },
+    });
+    try {
+      const page = await firstHitCtx.newPage();
+      const guard = await attachTrackerGuard(page, baseURL!);
+
+      const res = await page.goto("", { waitUntil: "load" });
+      expect(res?.headers()["cache-control"]).toBe("private, no-store, no-cache, must-revalidate");
+      await expect(page.getByTestId("cookie-banner")).toBeVisible();
+      await expect(page.getByTestId("cookie-banner-accept-all")).toBeVisible();
+      await expect(page.getByTestId("cookie-banner-ok")).toHaveCount(0);
+
+      const cookieStr = await page.evaluate(() => document.cookie);
+      expect(cookieStr).toContain("keploy_consent_mode=opt_in");
+      expect(cookieStr).not.toContain("keploy_consent_mode=opt_out");
+
+      await interactAndScroll(page);
+      await page.waitForTimeout(4500);
+      expect(guard.recorded, "zero third-party trackers on CloudFront first hit before consent").toEqual([]);
+      expect(guard.unmapped, "zero unmapped external requests on CloudFront first hit").toEqual([]);
+    } finally {
+      await firstHitCtx.close();
+    }
+
+    // 2. Returning hit carrying keploy_consent_mode=opt_out + US POP + x-amz-cf-id:
+    // preserves opt_out without overwriting and shows the US opt-out notice.
+    const returningUsCtx = await (browser as Browser).newContext({
+      ...devices["Desktop Chrome"],
+      baseURL,
+      extraHTTPHeaders: {
+        "x-amz-cf-id": "cf-e2e-probe",
+        "x-vercel-ip-country": "US",
+      },
+    });
+    try {
+      await returningUsCtx.addCookies([
+        { name: "keploy_consent_mode", value: "opt_out", url: baseURL! },
+      ]);
+      const page = await returningUsCtx.newPage();
+      await attachTrackerGuard(page, baseURL!);
+
+      const res = await page.goto("", { waitUntil: "load" });
+      const setCookies = (await res!.headersArray())
+        .filter((h) => h.name.toLowerCase() === "set-cookie")
+        .map((h) => h.value);
+      expect(
+        setCookies.filter((v) => v.includes("keploy_consent_mode")),
+        "returning US-POP hit must preserve opt_out without emitting Set-Cookie"
+      ).toEqual([]);
+
+      const cookieStr = await page.evaluate(() => document.cookie);
+      expect(cookieStr).toContain("keploy_consent_mode=opt_out");
+      expect(cookieStr).not.toContain("keploy_consent_mode=opt_in");
+
+      await expect(page.getByTestId("cookie-banner")).toBeVisible();
+      await expect(page.getByTestId("cookie-banner-opt-out")).toHaveText("Opt out");
+      await expect(page.getByTestId("cookie-banner-manage")).toHaveText("Manage");
+      await expect(page.getByTestId("cookie-banner-ok")).toHaveText("OK");
+    } finally {
+      await returningUsCtx.close();
+    }
+
+    // 3. Stale keploy_consent_mode=opt_out + DE POP + x-amz-cf-id:
+    // EEA POP vetoes opt_out, overwrites to opt_in, shows opt-in banner, and loads zero trackers.
+    const staleDeCtx = await (browser as Browser).newContext({
+      ...devices["Desktop Chrome"],
+      baseURL,
+      locale: "de-DE",
+      timezoneId: "Europe/Berlin",
+      extraHTTPHeaders: {
+        "x-amz-cf-id": "cf-e2e-probe",
+        "x-vercel-ip-country": "DE",
+      },
+    });
+    try {
+      await staleDeCtx.addCookies([
+        { name: "keploy_consent_mode", value: "opt_out", url: baseURL! },
+      ]);
+      const page = await staleDeCtx.newPage();
+      const guard = await attachTrackerGuard(page, baseURL!);
+
+      const res = await page.goto("", { waitUntil: "load" });
+      expect(res?.headers()["cache-control"]).toBe("private, no-store, no-cache, must-revalidate");
+      await expect(page.getByTestId("cookie-banner")).toBeVisible();
+      await expect(page.getByTestId("cookie-banner-accept-all")).toBeVisible();
+      await expect(page.getByTestId("cookie-banner-ok")).toHaveCount(0);
+
+      const cookieStr = await page.evaluate(() => document.cookie);
+      expect(cookieStr).toContain("keploy_consent_mode=opt_in");
+      expect(cookieStr).not.toContain("keploy_consent_mode=opt_out");
+
+      await interactAndScroll(page);
+      await page.waitForTimeout(4500);
+      expect(guard.recorded, "zero third-party trackers when DE POP vetoes stale opt_out").toEqual([]);
+      expect(guard.unmapped, "zero unmapped external requests when DE POP vetoes stale opt_out").toEqual([]);
+    } finally {
+      await staleDeCtx.close();
+    }
+  });
 });

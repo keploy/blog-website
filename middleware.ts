@@ -5,7 +5,9 @@ import {
   SEC_GPC_COOKIE,
   UPSTREAM_CONSENT_MODE_HEADER,
   isCloudFrontProxiedRequest,
+  isOptInConsentCountry,
   readCookieValues,
+  readRawCookieValues,
   resolveConsentModeFromHeaders,
   resolveCookieOptInRegions,
 } from "./lib/cookie-consent";
@@ -79,19 +81,28 @@ export async function middleware(request: NextRequest) {
       let mode = resolveConsentModeFromHeaders(request.headers, { trustedCloudFront });
       const secure = isSecureRequest(request);
       const cookieHeader = request.headers.get("cookie") ?? "";
-      const incomingModeValues = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+      const incomingModeValues = readRawCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
 
       // Without a trusted CloudFront secret (e.g. secret-free CloudFront /blog* route),
       // preserve a valid single incoming keploy_consent_mode cookie set by a prior
       // landing page instead of overwriting opt_out back to opt_in.
+      // POP country (x-vercel-ip-country) may ONLY veto a stale opt_out cookie
+      // (EEA/UK/CH or unknown POP forces opt_in), NEVER grant opt_out.
       if (
         !trustedCloudFront &&
         isCloudFrontProxiedRequest(request.headers) &&
         resolveCookieOptInRegions() !== "NONE" &&
-        incomingModeValues.length === 1 &&
-        (incomingModeValues[0] === "opt_in" || incomingModeValues[0] === "opt_out")
+        incomingModeValues.length === 1
       ) {
-        mode = incomingModeValues[0];
+        const incomingSingle = incomingModeValues[0];
+        if (incomingSingle === "opt_in") {
+          mode = "opt_in";
+        } else if (
+          incomingSingle === "opt_out" &&
+          !isOptInConsentCountry(request.headers.get("x-vercel-ip-country"))
+        ) {
+          mode = "opt_out";
+        }
       }
 
       // Write keploy_consent_mode ONLY when hit directly (no upstream writer) AND
