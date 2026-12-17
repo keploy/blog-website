@@ -207,11 +207,6 @@ const blogRedirects = [
   // Dead slugs linked from post content (no post at that URL)
   // ──────────────────────────────────────────────────────────
   {
-    source: '/community/canary-deployment',
-    destination: '/community/deployment-strategies',
-    permanent: true,
-  },
-  {
     source: '/community/rest-vs-graphql-whats-the-differenc',
     destination: '/community/rest-vs-graphql-whats-the-difference',
     permanent: true,
@@ -259,6 +254,90 @@ const blogRedirects = [
   {
     source: '/technology/understanding-the-different-levels-of-the-software-testing-pyramid',
     destination: '/community/testing-pyramid',
+    permanent: true,
+  },
+
+  // ──────────────────────────────────────────────────────────
+  // Old and renamed slugs Search Console reports as 404 (14 Dec 2026)
+  // ──────────────────────────────────────────────────────────
+  {
+    source: '/community/ai-revolutionizessoftware-qa-testing-frameworks',
+    destination: '/community/ai-revolutionizes-software-qa-testing-frameworks',
+    permanent: true,
+  },
+  {
+    source: '/community/e2e-testing-strategies-handling-edge-cases-while-testing',
+    destination: '/community/strategies-handling-edge-cases-e2e-tests',
+    permanent: true,
+  },
+  {
+    source: '/community/tracing-go-function-arguments-in-production',
+    destination: '/community/using-ebpf-for-tracing-go-function-arguments-in-production',
+    permanent: true,
+  },
+  {
+    source: '/community/postman-alternative-11',
+    destination: '/community/postman-alternative',
+    permanent: true,
+  },
+  {
+    source: '/community/devrel-at-keploy-experience',
+    destination: '/community/devrel-at-keploy-experience-2',
+    permanent: true,
+  },
+  {
+    source: '/latency-testing-guide',
+    destination: '/community/what-is-latency-testing',
+    permanent: true,
+  },
+  {
+    source: '/community/mastering-nodejs-backend-testing-with-mocha-and-chai',
+    destination: '/community/mastering-node-js-backend-testing-with-mocha-and-chai',
+    permanent: true,
+  },
+  {
+    source: '/community/agile-testing-best-practices',
+    destination: '/community/what-is-agile-testing',
+    permanent: true,
+  },
+  {
+    source: '/community/best-browser-for-mac-in-2025-top-picks-for-speed-privacy-and-features',
+    destination: '/community/best-browser-for-mac-in-2025',
+    permanent: true,
+  },
+  {
+    source: '/community/access-control-testing',
+    destination: '/community/access-control-testing-guide',
+    permanent: true,
+  },
+  {
+    source: '/community/why-developers-should-care-about-uat-building-user-loved-software',
+    destination: '/community/why-developers-should-care-about-uat',
+    permanent: true,
+  },
+  {
+    source: '/community/software-deployment-in-2026',
+    destination: '/community/software-deployment',
+    permanent: true,
+  },
+  {
+    source: '/community/20-powerful-rest-assured-alternatives-for-reliable-api-testing',
+    destination: '/community/rest-assured-alternatives-for-api-testing',
+    permanent: true,
+  },
+  {
+    source: '/community/optimized-management-of-configuration-files-on-aws-s3-strategies-and-best-practices',
+    destination: '/community/manage-config-files-on-aws-s3',
+    permanent: true,
+  },
+  {
+    source: '/community/ebpf-service-mesh-and-sidecar',
+    destination: '/community/what-is-service-mesh',
+    permanent: true,
+  },
+  {
+    source: '/community/cypress-vs-selenium-which-testing-tool-is-right-for-',
+    destination: '/community/cypress-vs-selenium-which-testing-tool-is-right-for-you',
     permanent: true,
   },
 ]

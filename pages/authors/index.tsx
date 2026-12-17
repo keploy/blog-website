@@ -9,6 +9,7 @@ import { Post } from "../../types/post";
 import { getBreadcrumbListSchema, getCollectionPageSchema, SITE_URL } from "../../lib/structured-data";
 import { sanitizeAuthorSlug } from "../../utils/sanitizeAuthorSlug";
 import { REVALIDATE_CONTENT } from "../../lib/isr";
+import { withFinalPostUrls } from "../../lib/normalize-content-links";
 import Head from "next/head";
 import { buildPageTitle } from "../../utils/seo";
 
@@ -51,12 +52,20 @@ export default function Authors({
             url: `${SITE_URL}/authors`,
             description:
               "Engineers, developers, and QA experts writing on the Keploy blog about testing, automation, and software quality.",
-            items: authorArray
-              .filter((node) => node.ppmaAuthorName)
-              .map((node) => ({
-                url: `${SITE_URL}/authors/${sanitizeAuthorSlug(node.ppmaAuthorName)}`,
-                name: node.ppmaAuthorName,
-              })),
+            // One entry per author, not per post.
+            items: Array.from(
+              new Map(
+                authorArray
+                  .filter((node) => typeof node.ppmaAuthorName === "string" && node.ppmaAuthorName)
+                  .map((node) => [
+                    sanitizeAuthorSlug(node.ppmaAuthorName),
+                    {
+                      url: `${SITE_URL}/authors/${sanitizeAuthorSlug(node.ppmaAuthorName)}`,
+                      name: node.ppmaAuthorName,
+                    },
+                  ])
+              ).values()
+            ),
           }),
         ]}
         canonicalUrl={`${SITE_URL}/authors`}
@@ -83,7 +92,9 @@ export default function Authors({
 }
 
 export const getStaticProps: GetStaticProps = async ({ preview = false }) => {
-  const AllAuthors = await getAllAuthors();
+  const allAuthors = await getAllAuthors();
+  // An author whose only posts redirect elsewhere has no author page (it 404s).
+  const AllAuthors = { ...allAuthors, edges: withFinalPostUrls(allAuthors?.edges || []) };
   return {
     props: { AllAuthors, preview },
     revalidate: REVALIDATE_CONTENT,

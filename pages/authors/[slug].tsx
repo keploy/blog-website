@@ -3,7 +3,8 @@ import Layout from "../../components/layout";
 import Header from "../../components/header";
 import Container from "../../components/container";
 import {
-  getAllPosts,
+  getPostAuthors,
+  getPostsBySlugs,
   getContent,
   getPostsByAuthorName,
 } from "../../lib/api";
@@ -20,6 +21,7 @@ import {
 } from "../../lib/structured-data";
 import { extractAuthorBox } from "../../lib/author-box";
 import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { normalizeContentLinks, withFinalPostUrls } from "../../lib/normalize-content-links";
 
 export default function AuthorPage({ preview, filteredPosts, content }) {
   if (!filteredPosts || filteredPosts.length === 0) {
@@ -100,10 +102,10 @@ export default function AuthorPage({ preview, filteredPosts, content }) {
 }
 export const getStaticPaths: GetStaticPaths = async ({ }) => {
   try {
-    const allPosts = await getAllPosts();
+    const postAuthors = await getPostAuthors();
     const uniqueNames = new Set<string>();
 
-    allPosts?.edges?.forEach(({ node }) => {
+    postAuthors.forEach((node) => {
       const authorName = node?.ppmaAuthorName;
       if (typeof authorName === "string" && authorName.trim().length > 0) {
         uniqueNames.add(authorName);
@@ -167,38 +169,50 @@ export const getStaticProps: GetStaticProps = async ({
   // than pinning a real author page as a 404 for a day.
   let wordpressFailed = false;
 
-  for (const candidate of Array.from(candidateAuthorNames)) {
-    if (!candidate) continue;
-    try {
-      const postsResponse = await getPostsByAuthorName(candidate);
-      const edges = postsResponse?.edges || [];
-      if (edges.length > 0) {
-        filteredPosts = edges;
-        break;
+  // Author URLs are built from the post byline (ppmaAuthorName), so match on
+  // that first. WordPress's authorName filter only knows the account that
+  // published the post, which is often not the credited writer.
+  try {
+    const wanted = sanitizeAuthorSlug(slugParam);
+    // A co-written post ("A, B") belongs on A's page, B's page and the
+    // combined "a-b" page the post schema links to.
+    const bylineSlugs = (byline: string) => [
+      sanitizeAuthorSlug(byline),
+      ...byline.split(/\s*,\s*/).map(sanitizeAuthorSlug),
+    ];
+    const slugs = (await getPostAuthors())
+      .filter(
+        ({ ppmaAuthorName }) =>
+          typeof ppmaAuthorName === "string" && bylineSlugs(ppmaAuthorName).includes(wanted)
+      )
+      .map(({ slug }) => slug);
+    if (slugs.length) filteredPosts = (await getPostsBySlugs(slugs)).edges;
+  } catch (error) {
+    wordpressFailed = true;
+    console.error("authors/[slug] byline lookup failed:", error);
+  }
+
+  // The account lookup below returns at most 10 posts and can mix bylines, so
+  // it only runs when the byline list loaded and had nothing. After a failed
+  // load the page 404s on the short error TTL and retries.
+  if (!filteredPosts.length && !wordpressFailed) {
+    for (const candidate of Array.from(candidateAuthorNames)) {
+      if (!candidate) continue;
+      try {
+        const postsResponse = await getPostsByAuthorName(candidate);
+        const edges = postsResponse?.edges || [];
+        if (edges.length > 0) {
+          filteredPosts = edges;
+          break;
+        }
+      } catch (error) {
+        wordpressFailed = true;
+        console.error(`authors/[slug] failed to fetch posts for candidate "${candidate}":`, error);
       }
-    } catch (error) {
-      wordpressFailed = true;
-      console.error(`authors/[slug] failed to fetch posts for candidate "${candidate}":`, error);
     }
   }
 
-  if (!filteredPosts.length) {
-    try {
-      const allPostsResponse = await getAllPosts();
-      filteredPosts =
-        allPostsResponse?.edges?.filter(({ node }) => {
-          const candidateName = node?.ppmaAuthorName;
-          if (!candidateName || Array.isArray(candidateName)) {
-            return false;
-          }
-          return sanitizeAuthorSlug(candidateName) === sanitizeAuthorSlug(slugParam);
-        }) || [];
-    } catch (error) {
-      wordpressFailed = true;
-      console.error("authors/[slug] fallback to getAllPosts failed:", error);
-      filteredPosts = [];
-    }
-  }
+  filteredPosts = withFinalPostUrls(filteredPosts);
 
   // Return a proper 404 instead of rendering a page with empty content (soft 404)
   if (!filteredPosts.length) {
@@ -212,7 +226,9 @@ export const getStaticProps: GetStaticProps = async ({
   const postId = filteredPosts[0]?.node?.postId;
   if (postId) {
     try {
-      content = await getContent(postId);
+      // Raw post HTML (only the author box is read from it) ships in the page
+      // data, so its WordPress author-archive link is rewritten like a post's.
+      content = normalizeContentLinks(await getContent(postId));
     } catch (error) {
       console.error(`authors/[slug] failed to fetch content for postId ${postId}:`, error);
     }

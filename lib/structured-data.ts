@@ -26,8 +26,9 @@ export const ORG_ID = `${MAIN_SITE_URL}/#organization`;
 // `isPartOf`, WebSite as the home node plus every search page's `isPartOf` —
 // so without a shared @id a crawler sees one anonymous copy per page instead
 // of one blog and one site.
-export const BLOG_ID = `${SITE_URL}/#blog`;
-export const WEBSITE_ID = `${SITE_URL}/#website`;
+// No slash before the fragment: keploy.io/blog/ 308s to keploy.io/blog.
+export const BLOG_ID = `${SITE_URL}#blog`;
+export const WEBSITE_ID = `${SITE_URL}#website`;
 // Stable @id for the Keploy product as a SoftwareApplication entity. Emitted
 // once as a global node (pages/_document.tsx) and referenced by @id from every
 // article's `mentions`, so AI/search engines resolve "Keploy" to one known
@@ -37,7 +38,7 @@ export const SOFTWARE_ID = `${MAIN_SITE_URL}/#software`;
 // older/migrated posts). Mirrors HOME_OG_IMAGE_URL in lib/constants.ts so the
 // schema image matches the og:image the page actually renders.
 export const DEFAULT_ARTICLE_IMAGE_URL =
-  "https://wp.keploy.io/wp-content/uploads/2023/11/thumbnil-.png";
+  "https://keploy-devrel.s3.us-west-2.amazonaws.com/keploy-hero.png";
 // Author fallback when a post has no usable ppmaAuthorName. A named team
 // Person with its own profile URL is a valid author node; the previous
 // fallback ("Keploy") produced a URL-less Person, a weaker E-E-A-T signal.
@@ -52,7 +53,7 @@ export const SOCIAL_LINKS = [
   // sameAs so AI engines resolve one consistent Keploy entity across
   // landing, blog, and docs (reduces entity fragmentation).
   "https://discord.gg/keploy",
-  "https://community.keploy.io",
+  // "https://community.keploy.io", now redirects to our own blog, so it is not a separate profile
   "https://marketplace.visualstudio.com/items?itemName=Keploy.keployio",
   "https://chromewebstore.google.com/detail/keploy-api-test-recorder/ohcclfkaidblnjnggclkiecgkpgldihe",
   "https://www.crunchbase.com/organization/hybridk8s",
@@ -239,7 +240,7 @@ export const getSoftwareApplicationSchema = () => ({
   operatingSystem: "Linux, macOS, Windows",
   url: MAIN_SITE_URL,
   downloadUrl: "https://github.com/keploy/keploy/releases",
-  softwareHelp: { "@type": "CreativeWork", url: `${MAIN_SITE_URL}/docs` },
+  softwareHelp: { "@type": "CreativeWork", url: `${MAIN_SITE_URL}/docs/` },
   description:
     "Keploy is a developer-centric API testing platform with an open-source core that auto-generates test cases and data mocks from real API traffic.",
   // No isAccessibleForFree/offers: this node is named "Keploy" (the whole

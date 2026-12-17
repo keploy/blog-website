@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import {
   normalizeContentLinks,
   normalizeKeployHref,
+  withFinalPostUrls,
+  isMangledSlug,
 } from "../../lib/normalize-content-links";
 
 const B = "https://keploy.io/blog";
@@ -106,4 +108,132 @@ test("keeps wordpress-encoded ampersands as query separators", () => {
     normalizeKeployHref(`${B}/community/what-is-unit-testing/?utm_source=chatgpt.com&#038;ref=1`),
     `${B}/community/what-is-unit-testing?ref=1`,
   );
+});
+
+test("old community and blog hosts go straight to the blog post", () => {
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/soap-vs-rest-choosing-the-right-api-protocol"),
+    `${B}/community/soap-vs-rest-choosing-the-right-api-protocol`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/access-control-testing?utm_source=hashnode&utm_medium=feed"),
+    `${B}/community/access-control-testing-guide`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/?isDarkTheme=true&deviceType=desktop"),
+    `${B}/community`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://blog.keploy.io/automated-e2e-tests-using-property-based-testing-part-ii"),
+    `${B}/technology/automated-e2e-tests-using-property-based-testing-part-ii`,
+  );
+});
+
+test("docs links skip the docs.keploy.io hop and the missing-slash 302", () => {
+  assert.equal(normalizeKeployHref("https://docs.keploy.io/"), "https://keploy.io/docs/");
+  assert.equal(normalizeKeployHref("https://docs.keploy.io"), "https://keploy.io/docs/");
+  assert.equal(
+    normalizeKeployHref("https://docs.keploy.io/docs/server/installation"),
+    "https://keploy.io/docs/server/installation/",
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/docs/ci-cd/github#steps"),
+    "https://keploy.io/docs/ci-cd/github/#steps",
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/docs/llms.txt"),
+    "https://keploy.io/docs/llms.txt",
+  );
+});
+
+test("app links get https, landing redirects resolve to the blog post", () => {
+  assert.equal(normalizeKeployHref("http://app.keploy.io"), "https://app.keploy.io/");
+  assert.equal(normalizeKeployHref("https://app.keploy.io/signin"), "https://app.keploy.io/signin");
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/what-is-integration-testing"),
+    `${B}/community/integration-testing-a-comprehensive-guide`,
+  );
+  assert.equal(normalizeKeployHref("https://example.com/docs"), "https://example.com/docs");
+});
+
+test("old hosts without a scheme, with a port or a query still land on the final url", () => {
+  assert.equal(normalizeKeployHref("//community.keploy.io/soap-vs-rest"), `${B}/community/soap-vs-rest`);
+  assert.equal(normalizeKeployHref("docs.keploy.io/docs/server/install"), "https://keploy.io/docs/server/install/");
+  assert.equal(
+    normalizeKeployHref("http://community.keploy.io:8080/soap-vs-rest"),
+    `${B}/community/soap-vs-rest`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://docs.keploy.io/docs/server/install?x=1"),
+    "https://keploy.io/docs/server/install/",
+  );
+  assert.equal(normalizeKeployHref("HTTPS://Community.Keploy.io/soap-vs-rest"), `${B}/community/soap-vs-rest`);
+  assert.equal(normalizeKeployHref("//cdn.example.com/a.js"), "//cdn.example.com/a.js");
+});
+
+test("old host links in img src and srcset are left alone", () => {
+  const html =
+    '<img src="https://community.keploy.io/wp-content/a.png" srcset="https://blog.keploy.io/b.png 2x">';
+  assert.equal(normalizeContentLinks(html), html);
+});
+
+test("trailing junk and linkedin trk params are dropped from blog links", () => {
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/what-is-a-flaky-test)"),
+    `${B}/community/what-is-a-flaky-test`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/best-browser-for-mac-in-2025?trk=article-ssr-frontend-pulse_little-text-block"),
+    `${B}/community/best-browser-for-mac-in-2025`,
+  );
+  assert.equal(normalizeKeployHref("https://keploy.io/blog/community/x?a=b%20c"), "https://keploy.io/blog/community/x?a=b%20c");
+});
+
+test("wordpress author archive links point at the blog author page", () => {
+  const html =
+    '<a href="https://wp.keploy.io/author/sancharini/" rel="author" title="Sancharini Panda" class="author url fn">Sancharini Panda</a>';
+  assert.equal(
+    normalizeContentLinks(html),
+    '<a href="https://keploy.io/blog/authors/sancharini-panda" rel="author" title="Sancharini Panda" class="author url fn">Sancharini Panda</a>',
+  );
+  const noTitle = '<a href="https://wp.keploy.io/author/sancharini/">x</a>';
+  assert.equal(normalizeContentLinks(noTitle), noTitle);
+});
+
+test("listings drop redirected duplicates and follow category moves", () => {
+  const edge = (slug: string, cat: string) => ({ node: { slug, categories: { edges: [{ node: { name: cat } }] } } });
+  const out = withFinalPostUrls([
+    edge("what-is-unit-testing", "community"),
+    edge("regression-testing-tools-rankings-2025", "community"),
+    edge("gemini-pro-vs-openai-benchmark-ai-for-software-testing", "community"),
+  ]);
+  assert.equal(withFinalPostUrls([{ node: { ppmaAuthorName: "A" } }]).length, 1);
+  assert.deepEqual(
+    out.map(({ node }) => `${node.categories.edges[0].node.name}/${node.slug}`),
+    ["community/what-is-unit-testing", "technology/gemini-pro-vs-openai-benchmark-ai-for-software-testing"],
+  );
+});
+
+test("stray quotes, empty queries and beehiiv ids are dropped from blog links", () => {
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/ai-testing-tools&quot;"),
+    `${B}/community/ai-testing-tools`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/why-developers-should-care-about-uat?"),
+    `${B}/community/why-developers-should-care-about-uat`,
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/blog/community/podman-vs-docker?_bhlid=f1bd5de9b95a0e0ee6884ba8ac5eade6c469d061"),
+    `${B}/community/podman-vs-docker`,
+  );
+});
+
+test("only junk-suffixed slugs count as mangled", () => {
+  assert.equal(isMangledSlug("what-is-a-flaky-test)", "what-is-a-flaky-test"), true);
+  assert.equal(isMangledSlug("guide-to-automated-testing-tools-in-2025%5D", "guide-to-automated-testing-tools-in-2025"), true);
+  assert.equal(isMangledSlug("docker-containers**", "docker-containers"), true);
+  assert.equal(isMangledSlug("what-is-a-flaky-test", "what-is-a-flaky-test"), false);
+  assert.equal(isMangledSlug("getting-started-unit-testing-go", "some-other-post"), false);
+  assert.equal(isMangledSlug("unit-testing-in-go", "unit-testing"), false);
 });

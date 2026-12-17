@@ -9,6 +9,7 @@ import TagsStories from "../../components/TagsStories";
 import { useRouter } from "next/router";
 import { getBreadcrumbListSchema, getCollectionPageSchema, SITE_URL } from "../../lib/structured-data";
 import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { withFinalPostUrls } from "../../lib/normalize-content-links";
 import { buildPageTitle } from "../../utils/seo";
 export default function PostByTags({ postsByTags, preview, tagSlug: tagSlugProp }) {
   const posts = postsByTags?.edges || [];
@@ -73,7 +74,7 @@ export default function PostByTags({ postsByTags, preview, tagSlug: tagSlugProp 
 
 export const getStaticPaths: GetStaticPaths = async () => {
   const edgesAllTags = await getAllTags();
-  const paths = edgesAllTags.map((node) => `/tag/${node.name}`) || []; // Extract tag names from the nodes and create paths
+  const paths = edgesAllTags.map((node) => ({ params: { slug: node.name.trim().replace(/\s+/g, "-") } })) || [];
   return {
     paths: paths,
     fallback: "blocking",
@@ -98,9 +99,10 @@ export const getStaticProps: GetStaticProps = async ({
 
   try {
     const postsByTags = await getAllPostsFromTags(slug.toString(), preview);
+    const edges = withFinalPostUrls(postsByTags?.edges || []);
 
     return {
-      props: { postsByTags: postsByTags || { edges: [] }, preview, tagSlug: slug },
+      props: { postsByTags: { ...(postsByTags || {}), edges }, preview, tagSlug: slug },
       revalidate: REVALIDATE_CONTENT,
     };
   } catch (error) {
