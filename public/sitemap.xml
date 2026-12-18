@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-18</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-18</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -475,7 +475,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-tools</loc>
-    <lastmod>2026-12-02</lastmod>
+    <lastmod>2026-12-18</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/06/api_testing_tools_featured_image_v2-scaled.webp</image:loc>
@@ -3142,6 +3142,15 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/01/Stateful-vs-Stateless-A-Developers-Real-World-Guide-2026.webp</image:loc>
       <image:title>Stateful vs Stateless: A Developer’s Real-World Guide (2026)</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/static-code-analysis</loc>
+    <lastmod>2026-12-17</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/static-code-analysis.webp</image:loc>
+      <image:title>What Is Static Code Analysis? Types, Tools &amp; Limits</image:title>
     </image:image>
   </url>
   <url>
