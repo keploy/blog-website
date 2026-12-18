@@ -395,10 +395,10 @@ export async function getAllSlugsForCategory(categoryName: string): Promise<stri
 
 
 // Function for fetching post with technology category
-export async function getAllPostsForTechnology(preview = false, after = null) {
+export async function getAllPostsForTechnology(preview = false, after = null, includeTags = false) {
   const data = await fetchAPI(
     `
-    query AllPostsForCategory($after: String) {
+    query AllPostsForCategory($after: String, $includeTags: Boolean!) {
       posts(first: 22, after: $after, where: { orderby: { field: DATE, order: DESC }, categoryName: "technology" }) {
         edges {
           node {
@@ -423,6 +423,9 @@ export async function getAllPostsForTechnology(preview = false, after = null) {
               }
             }
             ppmaAuthorName
+            tags @include(if: $includeTags) {
+              edges { node { name } }
+            }
             categories {
               edges {
                 node {
@@ -447,6 +450,7 @@ export async function getAllPostsForTechnology(preview = false, after = null) {
       variables: {
         preview,
         after,
+        includeTags,
       },
     }
   );
@@ -458,11 +462,11 @@ export async function getAllPostsForTechnology(preview = false, after = null) {
 }
 
 
-export async function getAllPostsForCommunity(preview = false, after = null) {
+export async function getAllPostsForCommunity(preview = false, after = null, includeTags = false) {
   try {
     const data = await fetchAPI(
       `
-      query CommunityPosts($after: String) {
+      query CommunityPosts($after: String, $includeTags: Boolean!) {
         posts(
           first: 22,
           after: $after, 
@@ -494,6 +498,9 @@ export async function getAllPostsForCommunity(preview = false, after = null) {
                 }
               }
               ppmaAuthorName
+              tags @include(if: $includeTags) {
+                edges { node { name } }
+              }
               categories {
                 edges {
                   node {
@@ -518,6 +525,7 @@ export async function getAllPostsForCommunity(preview = false, after = null) {
         variables: {
           preview,
           after,
+          includeTags,
         },
       }
     );
