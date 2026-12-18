@@ -1,3 +1,13 @@
+import {
+  AUTHOR_FIELDS_FRAGMENT,
+  FEATURED_IMAGE_FRAGMENT,
+  CATEGORY_FIELDS_FRAGMENT,
+  PAGINATION_INFO_FRAGMENT,
+  POST_PREVIEW_FRAGMENTS,
+  FULL_POST_FRAGMENTS,
+  buildGraphQLQuery,
+} from './graphql-fragments';
+
 const API_URL = process.env.WORDPRESS_API_URL || process.env.NEXT_PUBLIC_WORDPRESS_API_URL
 
 /**
@@ -111,38 +121,20 @@ export async function getAllTags() {
 
 export async function getAllPostsFromTags(tagName: String, preview) {
   const data = await fetchAPI(
-    `
-    query AllPosts($tagName: String!) {
-      posts(first: 100, where: { orderby: { field: DATE, order: DESC }, tag: $tagName }) {
-        edges {
-          node {
-            title
-            excerpt
-            slug
-            date
-            featuredImage {
-              node {
-                sourceUrl
-              }
-            }
-            author {
-              node {
-                name
-              }
-            }
-            ppmaAuthorName
-            categories {
-              edges {
-                node {
-                  name
-                }
-              }
+    buildGraphQLQuery(
+      POST_PREVIEW_FRAGMENTS,
+      `
+      query AllPosts($tagName: String!) {
+        posts(first: 100, where: { orderby: { field: DATE, order: DESC }, tag: $tagName }) {
+          edges {
+            node {
+              ...PostPreviewFields
             }
           }
         }
       }
-    }
-    `,
+      `
+    ),
     {
       variables: {
         tagName,
@@ -162,39 +154,23 @@ export async function getAllPosts() {
 
   while (hasNextPage) {
     const data = await fetchAPI(
-      `
-      query AllPosts($after: String) {
-        posts(first: 50, after: $after, where: { orderby: { field: DATE, order: DESC } }) {
-          edges {
-            node {
-              title
-              excerpt
-              slug
-              date
-              postId
-              featuredImage {
-                node {
-                  sourceUrl
-                }
+      buildGraphQLQuery(
+        [...POST_PREVIEW_FRAGMENTS, PAGINATION_INFO_FRAGMENT],
+        `
+        query AllPosts($after: String) {
+          posts(first: 50, after: $after, where: { orderby: { field: DATE, order: DESC } }) {
+            edges {
+              node {
+                ...PostPreviewFields
               }
-              author {
-                node {
-                  name
-                }
-              }
-              ppmaAuthorName
-              categories {
-                edges {
-                  node {
-                    name
-                  }
-                }
-              }
+            }
+            pageInfo {
+              ...PaginationInfo
             }
           }
         }
-      }
-    `,
+        `
+      ),
       {
         variables: { after: endCursor },
       }
@@ -233,22 +209,22 @@ export async function getContent(postId: number) {
 
 export async function getReviewAuthorDetails(authorName) {
   const data = await fetchAPI(
-    `
-    query AuthorDetailsByName($authorName: String!) {
-      users(where: { search: $authorName }) {
-        edges {
-          node {
-            name
-            email
-            avatar {
-              url
+    buildGraphQLQuery(
+      [AUTHOR_FIELDS_FRAGMENT],
+      `
+      query AuthorDetailsByName($authorName: String!) {
+        users(where: { search: $authorName }) {
+          edges {
+            node {
+              ...AuthorFields
+              email
+              description
             }
-            description
           }
         }
       }
-    }
-    `,
+      `
+    ),
     {
       variables: {
         authorName,
@@ -348,18 +324,21 @@ export async function getAllSlugsForCategory(categoryName: string): Promise<stri
   // Hard page ceiling so a malformed cursor can never spin forever.
   for (let page = 0; page < 100; page++) {
     const data = await fetchAPI(
-      `
-      query AllSlugsForCategory($after: String, $categoryName: String!) {
-        posts(
-          first: 100
-          after: $after
-          where: { orderby: { field: DATE, order: DESC }, categoryName: $categoryName }
-        ) {
-          edges { node { slug categories { edges { node { name } } } } }
-          pageInfo { hasNextPage endCursor }
+      buildGraphQLQuery(
+        [CATEGORY_FIELDS_FRAGMENT, PAGINATION_INFO_FRAGMENT],
+        `
+        query AllSlugsForCategory($after: String, $categoryName: String!) {
+          posts(
+            first: 100
+            after: $after
+            where: { orderby: { field: DATE, order: DESC }, categoryName: $categoryName }
+          ) {
+            edges { node { slug ...CategoryFields } }
+            pageInfo { ...PaginationInfo }
+          }
         }
-      }
-      `,
+        `
+      ),
       { variables: { after, categoryName } }
     );
 
@@ -397,52 +376,23 @@ export async function getAllSlugsForCategory(categoryName: string): Promise<stri
 // Function for fetching post with technology category
 export async function getAllPostsForTechnology(preview = false, after = null) {
   const data = await fetchAPI(
-    `
-    query AllPostsForCategory($after: String) {
-      posts(first: 22, after: $after, where: { orderby: { field: DATE, order: DESC }, categoryName: "technology" }) {
-        edges {
-          node {
-            title
-            excerpt
-            slug
-            date
-            postId
-            featuredImage {
-              node {
-                sourceUrl
-              }
-            }
-            author {
-              node {
-                name
-                firstName
-                lastName
-                avatar {
-                  url
-                }
-              }
-            }
-            ppmaAuthorName
-            categories {
-              edges {
-                node {
-                  name
-                }
-              }
-            }
-            seo {
-              metaDesc
-              title
+    buildGraphQLQuery(
+      [...POST_PREVIEW_FRAGMENTS, PAGINATION_INFO_FRAGMENT],
+      `
+      query AllPostsForCategory($after: String) {
+        posts(first: 22, after: $after, where: { orderby: { field: DATE, order: DESC }, categoryName: "technology" }) {
+          edges {
+            node {
+              ...PostPreviewFields
             }
           }
-        }
-        pageInfo {
-          hasNextPage
-          endCursor
+          pageInfo {
+            ...PaginationInfo
+          }
         }
       }
-    }
-    `,
+      `
+    ),
     {
       variables: {
         preview,
@@ -461,59 +411,30 @@ export async function getAllPostsForTechnology(preview = false, after = null) {
 export async function getAllPostsForCommunity(preview = false, after = null) {
   try {
     const data = await fetchAPI(
-      `
-      query CommunityPosts($after: String) {
-        posts(
-          first: 22,
-          after: $after, 
-          where: { 
-            orderby: { field: DATE, order: DESC },
-            categoryName: "community" 
-          }
-        ) {
-          edges {
-            node {
-              title
-              excerpt
-              slug
-              date
-              postId
-              featuredImage {
-                node {
-                  sourceUrl
-                }
-              }
-              author {
-                node {
-                  name
-                  firstName
-                  lastName
-                  avatar {
-                    url
-                  }
-                }
-              }
-              ppmaAuthorName
-              categories {
-                edges {
-                  node {
-                    name
-                  }
-                }
-              }
-              seo {
-                metaDesc
-                title
+      buildGraphQLQuery(
+        [...POST_PREVIEW_FRAGMENTS, PAGINATION_INFO_FRAGMENT],
+        `
+        query CommunityPosts($after: String) {
+          posts(
+            first: 22,
+            after: $after, 
+            where: { 
+              orderby: { field: DATE, order: DESC },
+              categoryName: "community" 
+            }
+          ) {
+            edges {
+              node {
+                ...PostPreviewFields
               }
             }
-          }
-          pageInfo {
-            hasNextPage
-            endCursor
+            pageInfo {
+              ...PaginationInfo
+            }
           }
         }
-      }
-      `,
+        `
+      ),
       {
         variables: {
           preview,
@@ -542,32 +463,29 @@ export async function getAllAuthors() {
 
   while (hasNextPage) {
     const data = await fetchAPI(
-      `
-      query getAllAuthors($after: String) {
-        posts(first: 50, after: $after) {
-          edges {
-            node {
-              ppmaAuthorName
-              ppmaAuthorImage
-              author {
-                node {
-                  name
-                  firstName
-                  lastName
-                  avatar {
-                    url
+      buildGraphQLQuery(
+        [AUTHOR_FIELDS_FRAGMENT, PAGINATION_INFO_FRAGMENT],
+        `
+        query getAllAuthors($after: String) {
+          posts(first: 50, after: $after) {
+            edges {
+              node {
+                ppmaAuthorName
+                ppmaAuthorImage
+                author {
+                  node {
+                    ...AuthorFields
                   }
                 }
               }
             }
-          }
-          pageInfo {
-            hasNextPage
-            endCursor
+            pageInfo {
+              ...PaginationInfo
+            }
           }
         }
-      }
-    `,
+        `
+      ),
       {
         variables: { after: endCursor },
       }
@@ -588,36 +506,28 @@ export async function getPostsByAuthor() {
 
   while (hasNextPage) {
     const data = await fetchAPI(
-      `
-      query getPostsByAuthor($after: String) {
-        posts(first: 50, after: $after) {
-          edges {
-            node {
-              postId
-              title
-              ppmaAuthorName
-              slug
-              featuredImage {
-                node {
-                  sourceUrl
-                }
-              }
-              categories {
-                edges {
-                  node {
-                    name
-                  }
-                }
+      buildGraphQLQuery(
+        [FEATURED_IMAGE_FRAGMENT, CATEGORY_FIELDS_FRAGMENT, PAGINATION_INFO_FRAGMENT],
+        `
+        query getPostsByAuthor($after: String) {
+          posts(first: 50, after: $after) {
+            edges {
+              node {
+                postId
+                title
+                ppmaAuthorName
+                slug
+                ...FeaturedImageFields
+                ...CategoryFields
               }
             }
-          }
-          pageInfo {
-            hasNextPage
-            endCursor
+            pageInfo {
+              ...PaginationInfo
+            }
           }
         }
-      }
-    `,
+        `
+      ),
       {
         variables: { after: endCursor },
       }
@@ -639,7 +549,9 @@ export async function getMoreStoriesForSlugs(tags, slug) {
   const variables = tagFilter ? { tags: tags.edges.map((edge) => edge.node.name) } : undefined;
   let stories = [];
 
-  const queryWithTags = `
+  const queryWithTags = buildGraphQLQuery(
+    POST_PREVIEW_FRAGMENTS,
+    `
     query Posts($tags: [String!]) {
       posts(
         first: 7,
@@ -647,38 +559,28 @@ export async function getMoreStoriesForSlugs(tags, slug) {
       ) {
         edges {
           node {
-            title
-            excerpt
-            slug
-            date
-            featuredImage { node { sourceUrl } }
-            author { node { name firstName lastName avatar { url } } }
-            ppmaAuthorName
-            categories { edges { node { name } } }
+            ...PostPreviewFields
           }
         }
       }
     }
-  `;
+    `
+  );
 
-  const fallbackQuery = `
+  const fallbackQuery = buildGraphQLQuery(
+    POST_PREVIEW_FRAGMENTS,
+    `
     query PostsWithoutTags {
       posts(first: 7, where: { orderby: { field: DATE, order: DESC } }) {
         edges {
           node {
-            title
-            excerpt
-            slug
-            date
-            featuredImage { node { sourceUrl } }
-            author { node { name firstName lastName avatar { url } } }
-            ppmaAuthorName
-            categories { edges { node { name } } }
+            ...PostPreviewFields
           }
         }
       }
     }
-  `;
+    `
+  );
 
   // Both queries depend only on the tag list — the current post is filtered out
   // afterwards, in JS. So the network result is shareable across every post with
@@ -716,46 +618,20 @@ export async function getMoreStoriesForSlugs(tags, slug) {
 
 export async function getPostsByAuthorName(authorName: string) {
   const data = await fetchAPI(
-    `query PostsByAuthorName($authorName: String!) {
-      posts(where: { authorName: $authorName }) {
-        edges {
-          node {
-            title
-            excerpt
-            slug
-            date
-            postId
-            featuredImage {
-              node {
-                sourceUrl
-              }
-            }
-            author {
-              node {
-                name
-                firstName
-                lastName
-                avatar {
-                  url
-                }
-              }
-            }
-            ppmaAuthorName
-            categories {
-              edges {
-                node {
-                  name
-                }
-              }
-            }
-            seo {
-              metaDesc
-              title
+    buildGraphQLQuery(
+      POST_PREVIEW_FRAGMENTS,
+      `
+      query PostsByAuthorName($authorName: String!) {
+        posts(where: { authorName: $authorName }) {
+          edges {
+            node {
+              ...PostPreviewFields
             }
           }
         }
       }
-    }`,
+      `
+    ),
     {
       variables: {
         authorName,
@@ -791,74 +667,43 @@ export async function getPostAndMorePosts(slug, preview, previewData) {
   // `#` comment that mentions "getAllAuthors" was routing PostBySlug requests
   // to the mock's allAuthorsResponse branch at build time.
   const data = await fetchAPI(
-    `
-    fragment PostFields on Post {
-      title
-      excerpt
-      slug
-      date
-      modified
-      ppmaAuthorName
-      ppmaAuthorImage
-      featuredImage {
-        node {
-          sourceUrl
-        }
-      }
-      categories {
-        edges {
-          node {
-            name
+    buildGraphQLQuery(
+      FULL_POST_FRAGMENTS,
+      `
+      query PostBySlug($id: ID!, $idType: PostIdType!) {
+        post(id: $id, idType: $idType) {
+          ...FullPostFields
+          content
+          ${
+            // Only some of the fields of a revision are considered as there are some inconsistencies
+            isRevision
+              ? `
+          revisions(first: 1, where: { orderby: { field: MODIFIED, order: DESC } }) {
+            edges {
+              node {
+                title
+                excerpt
+                content
+                modified
+                ppmaAuthorName
+                ppmaAuthorImage
+              }
+            }
+          }
+          `
+              : ""
           }
         }
-      }
-      tags {
-        edges {
-          node {
-            name
-          }
-        }
-      }
-      seo{
-        metaDesc
-        title
-      }
-    }
-
-    query PostBySlug($id: ID!, $idType: PostIdType!) {
-      post(id: $id, idType: $idType) {
-        ...PostFields
-        content
-        ${
-          // Only some of the fields of a revision are considered as there are some inconsistencies
-          isRevision
-            ? `
-        revisions(first: 1, where: { orderby: { field: MODIFIED, order: DESC } }) {
+        posts(first: 3, where: { orderby: { field: DATE, order: DESC } }) {
           edges {
             node {
-              title
-              excerpt
-              content
-              modified
-              ppmaAuthorName
-              ppmaAuthorImage
+              ...FullPostFields
             }
           }
         }
-        `
-            : ""
-        }
       }
-      posts(first: 3, where: { orderby: { field: DATE, order: DESC } }) {
-        edges {
-          node {
-            ...PostFields
-            
-          }
-        }
-      }
-    }
-  `,
+      `
+    ),
     {
       variables: {
         id: isDraft ? postPreview.id : slug,
@@ -893,59 +738,30 @@ export async function fetchMorePosts(
 ) {
 
   const data = await fetchAPI(
-    `
-    query MorePosts($after: String, $first: Int!, $category: String!) {
-      posts(
-        first: $first,
-        after: $after,
-        where: {
-          orderby: { field: DATE, order: DESC },
-          categoryName: $category
-        }
-      ) {
-        edges {
-          node {
-            title
-            excerpt
-            slug
-            date
-            postId
-            featuredImage {
-              node {
-                sourceUrl
-              }
-            }
-            author {
-              node {
-                name
-                firstName
-                lastName
-                avatar {
-                  url
-                }
-              }
-            }
-            ppmaAuthorName
-            categories {
-              edges {
-                node {
-                  name
-                }
-              }
-            }
-            seo {
-              metaDesc
-              title
+    buildGraphQLQuery(
+      [...POST_PREVIEW_FRAGMENTS, PAGINATION_INFO_FRAGMENT],
+      `
+      query MorePosts($after: String, $first: Int!, $category: String!) {
+        posts(
+          first: $first,
+          after: $after,
+          where: {
+            orderby: { field: DATE, order: DESC },
+            categoryName: $category
+          }
+        ) {
+          edges {
+            node {
+              ...PostPreviewFields
             }
           }
-        }
-        pageInfo {
-          hasNextPage
-          endCursor
+          pageInfo {
+            ...PaginationInfo
+          }
         }
       }
-    }
-    `,
+      `
+    ),
     {
       variables: {
         after,
@@ -964,46 +780,22 @@ export async function fetchMorePosts(
 // --- ADDED THIS FUNCTION FOR SEARCH ---
 export async function getAllPostsForSearch(preview = false) {
   // This query fetches ALL posts (up to 100) without a category filter
-  // It only fetches fields needed for the MoreStories card
+  // Uses PostPreviewFields which includes author, categories, and SEO data
   const data = await fetchAPI(
-    `
-    query AllPostsForSearch {
-      posts(first: 100, where: { orderby: { field: DATE, order: DESC } }) {
-        edges {
-          node {
-            title
-            excerpt
-            slug
-            date
-            postId
-            featuredImage {
-              node {
-                sourceUrl
-              }
-            }
-            author {
-              node {
-                name
-                firstName
-                lastName
-                avatar {
-                  url
-                }
-              }
-            }
-            ppmaAuthorName
-            categories {
-              edges {
-                node {
-                  name
-                }
-              }
+    buildGraphQLQuery(
+      POST_PREVIEW_FRAGMENTS,
+      `
+      query AllPostsForSearch {
+        posts(first: 100, where: { orderby: { field: DATE, order: DESC } }) {
+          edges {
+            node {
+              ...PostPreviewFields
             }
           }
         }
       }
-    }
-    `,
+      `
+    ),
     {
       variables: {
         preview,
