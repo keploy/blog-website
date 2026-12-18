@@ -41,7 +41,7 @@ export default function Index({ allPosts: { edges, pageInfo }, preview }) {
   return (
     <Layout
       preview={preview}
-      featuredImage={heroPost?.featuredImage?.node.sourceUrl}
+      featuredImage={heroPost?.featuredImage?.node?.sourceUrl}
       Title={PAGE_TITLE}
       Description={`Read in-depth Keploy technology articles on API testing, test automation, CI/CD pipelines, eBPF-based testing, and modern software quality engineering.`}
       structuredData={structuredData}
