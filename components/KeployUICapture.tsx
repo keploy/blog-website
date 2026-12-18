@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useCategoryConsent } from '../hooks/useCookieConsent';
-import { isPrivacySignalEnabled } from '../lib/cookie-consent';
+import { isGlobalPrivacyControlEnabled } from '../lib/cookie-consent';
 
 /*
  * keploy.io/blog recorded with Keploy's own UI capture, in its strictest form.
@@ -20,10 +20,10 @@ import { isPrivacySignalEnabled } from '../lib/cookie-consent';
  * and each call's URL) is recorded as [REDACTED], names kept. Strict still keeps
  * URL paths and structural attributes (id, class, data-testid, name), so pages
  * must still never copy visitor input into <head>, share URLs or DOM attributes.
- * A browser that sends Do Not Track or Global Privacy Control is not recorded at
- * all: the SDK loads no recorder, patches nothing and sends nothing
- * (honorPrivacySignals, set here rather than left to the SDK's default; it says
- * so with one console.info line). Requires @keploy/capture-sdk 3.2.0. It is
+ * A browser that sends Global Privacy Control is declined BEFORE importing
+ * `@keploy/capture-sdk`: the SDK loads no recorder, patches nothing, and sends
+ * nothing. We pass `honorPrivacySignals: false` to the SDK so only our explicit
+ * pre-import GPC check blocks capture. Requires @keploy/capture-sdk 3.2.0. It is
  * loaded after the page has gone idle, so it never competes with the page's own
  * first load.
  */
@@ -39,9 +39,9 @@ export default function KeployUICapture(): null {
 
   useEffect(() => {
     if (!analyticsAllowed) return undefined;
-    // Pre-import GPC + DNT gate: never fetch or initialize @keploy/capture-sdk
-    // when Global Privacy Control or Do Not Track is active (or getters throw).
-    if (isPrivacySignalEnabled()) return undefined;
+    // Pre-import GPC gate: never fetch or initialize @keploy/capture-sdk
+    // when Global Privacy Control is active (or getters throw).
+    if (isGlobalPrivacyControlEnabled()) return undefined;
     const apiKey = process.env.NEXT_PUBLIC_KEPLOY_UI_CAPTURE_API_KEY ?? '';
     if (!apiKey) return undefined;
     const endpoint = process.env.NEXT_PUBLIC_KEPLOY_UI_CAPTURE_ENDPOINT || DEFAULT_UI_CAPTURE_ENDPOINT;
@@ -49,7 +49,7 @@ export default function KeployUICapture(): null {
     let stop: (() => void) | undefined;
 
     const start = () => {
-      if (cancelled || isPrivacySignalEnabled()) return;
+      if (cancelled || isGlobalPrivacyControlEnabled()) return;
       import('@keploy/capture-sdk')
         .then(async ({ KeployCapture }) => {
           if (cancelled) return;
@@ -58,7 +58,7 @@ export default function KeployUICapture(): null {
             apiKey,
             privacyMode: 'strict',
             privacy: { maskNetworkBodies: true },
-            honorPrivacySignals: true,
+            honorPrivacySignals: false,
             sampleRate: 1,
           });
           const stopCapture = () => {

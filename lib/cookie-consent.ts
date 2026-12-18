@@ -5,7 +5,6 @@ export const CONSENT_MODE_COOKIE = "keploy_consent_mode";
 export const CONSENT_CHOICE_COOKIE = "keploy_consent_choice";
 export const DO_NOT_SELL_SHARE_COOKIE = "keploy_do_not_sell_share";
 export const SEC_GPC_COOKIE = "keploy_sec_gpc";
-export const DNT_COOKIE = "keploy_dnt";
 export const UPSTREAM_CONSENT_MODE_HEADER = "x-keploy-upstream-consent-mode";
 export const CONSENT_CHOICE_ENDPOINT = "/consent-choice";
 export const CONSENT_CHANGE_EVENT = "keploy:cookie-consent-changed";
@@ -15,7 +14,7 @@ export const CONSENT_TTL_DAYS = 365;
 export const CONSENT_TTL_MS = CONSENT_TTL_DAYS * 24 * 60 * 60 * 1000;
 export const CONSENT_COOKIE_MAX_AGE_SECONDS = 31536000;
 export const REGION_UNKNOWN = "unknown";
-export const DEFAULT_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH" as const;
+export const DEFAULT_COOKIE_OPT_IN_REGIONS = "NONE" as const;
 export const LEGACY_CUSTOM_CONSENT_VALUE = "custom";
 export const CONSENT_CHOICE_REGEX = /^v1:a([01-])m([01-])f([01-])$/;
 
@@ -23,7 +22,7 @@ export type CookieOptInRegions = "EEA_UK_CH" | "NONE";
 export type ConsentMode = "opt_in" | "opt_out";
 export type OptionalConsentCategory = "analytics" | "marketing" | "functional";
 export type ConsentCategory = "necessary" | OptionalConsentCategory;
-export type MarketingOptOutSignal = "gpc" | "dnt" | "dnss" | null;
+export type MarketingOptOutSignal = "gpc" | "dnss" | null;
 export type ConsentSource = "choice" | "default";
 
 export interface OptionalConsentChoices {
@@ -48,17 +47,11 @@ export interface MarketingConsentSignalPayload {
   marketingConsent: boolean;
   consentSource: ConsentSource;
   gpc: boolean;
-  dnt: boolean;
 }
 
 export interface PrivacySignalOptions {
   navigator?: {
     globalPrivacyControl?: unknown;
-    doNotTrack?: unknown;
-    msDoNotTrack?: unknown;
-  } | null;
-  window?: {
-    doNotTrack?: unknown;
   } | null;
   cookieHeader?: string | null;
 }
@@ -134,13 +127,16 @@ export function resetConsentMirrorGuardForTests(): void {
 }
 
 /**
- * Fail-closed region switch resolver:
- * - Unset, empty string "", or ANY invalid value fails closed to "EEA_UK_CH".
- * - Global default-on activates ONLY on the exact explicit token "NONE".
+ * Region switch resolver:
+ * - Unset, null, empty string "", or "NONE" -> "NONE" (global default-on).
+ * - Explicit "EEA_UK_CH" or any unexpected non-empty value -> fails closed to "EEA_UK_CH".
  */
 export function resolveCookieOptInRegions(raw?: string | null): CookieOptInRegions {
   const value = raw !== undefined ? raw : process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
-  return value === "NONE" ? "NONE" : DEFAULT_COOKIE_OPT_IN_REGIONS;
+  if (value === undefined || value === null || value === "" || value === "NONE") {
+    return DEFAULT_COOKIE_OPT_IN_REGIONS;
+  }
+  return "EEA_UK_CH";
 }
 
 export function normalizeGeoCountry(countryCode: unknown): string {
@@ -156,11 +152,30 @@ export function normalizeGeoCountry(countryCode: unknown): string {
 }
 
 /**
+ * Detects whether a request traversed Amazon CloudFront (even on routes where
+ * CloudFront intentionally omits X-Keploy-Origin-Secret, such as /blog*).
+ */
+export function isCloudFrontProxiedRequest(headers: Pick<Headers, "get">): boolean {
+  const cfId = headers.get("x-amz-cf-id");
+  if (typeof cfId === "string" && cfId.trim() !== "") {
+    return true;
+  }
+  const via = headers.get("via");
+  if (typeof via === "string" && via.toLowerCase().includes("cloudfront")) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Read trusted platform viewer geo country.
  * - NEVER trusts spoofable cf-ipcountry.
  * - Trusts CloudFront-Viewer-Country ONLY when caller verified X-Keploy-Origin-Secret
- *   (trustedCloudFront === true).
- * - Otherwise trusts x-vercel-ip-country ONLY.
+ *   (trustedCloudFront === true); never falls through to x-vercel-ip-country when true.
+ * - Fails closed (returns null) when trustedCloudFront is false AND the request arrived
+ *   via CloudFront (x-amz-cf-id or Via: ... CloudFront), because Vercel populates
+ *   x-vercel-ip-country from CloudFront's edge POP IP rather than the visitor IP.
+ * - Otherwise trusts x-vercel-ip-country ONLY (direct Vercel preview / non-CloudFront).
  * - Fails closed (returns null) on missing, empty, or invalid country values.
  */
 export function readTrustedPlatformGeoCountry(
@@ -169,12 +184,15 @@ export function readTrustedPlatformGeoCountry(
 ): string | null {
   if (options?.trustedCloudFront === true) {
     const cfViewer = headers.get("cloudfront-viewer-country");
-    if (cfViewer !== null) {
-      const trimmed = cfViewer.trim();
-      if (trimmed === "") return null;
-      const norm = normalizeGeoCountry(trimmed);
-      return norm === REGION_UNKNOWN ? null : norm;
-    }
+    if (cfViewer === null) return null;
+    const trimmed = cfViewer.trim();
+    if (trimmed === "") return null;
+    const norm = normalizeGeoCountry(trimmed);
+    return norm === REGION_UNKNOWN ? null : norm;
+  }
+
+  if (isCloudFrontProxiedRequest(headers)) {
+    return null;
   }
 
   const vercelCountry = headers.get("x-vercel-ip-country");
@@ -256,6 +274,30 @@ export function readCookieValues(
   return values;
 }
 
+/**
+ * Read raw cookie values without trimming whitespace, stripping quotes, or
+ * percent-decoding (used for strict literal matching of keploy_consent_mode).
+ */
+export function readRawCookieValues(
+  cookieHeader: string | null | undefined,
+  name: string
+): string[] {
+  if (typeof cookieHeader !== "string" || cookieHeader === "") {
+    return [];
+  }
+  const values: string[] = [];
+  const parts = cookieHeader.split(";");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== name) continue;
+    values.push(part.slice(idx + 1));
+  }
+  return values;
+}
+
 function getDocumentCookieSafe(): string | null {
   try {
     if (typeof document === "undefined") return "";
@@ -269,10 +311,10 @@ function getDocumentCookieSafe(): string | null {
  * Duplicate-scanning fail-closed parser for keploy_consent_mode:
  * - Missing or empty -> "opt_in"
  * - Any duplicate with value !== "opt_out" -> "opt_in" (opt_in wins)
- * - Only returns "opt_out" when at least one cookie exists and ALL equal "opt_out".
+ * - Only returns "opt_out" when at least one cookie exists and ALL equal exact literal "opt_out".
  */
 export function parseConsentModeCookie(cookieHeader: string | null | undefined): ConsentMode {
-  const values = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+  const values = readRawCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
   if (values.length === 0) {
     return "opt_in";
   }
@@ -293,7 +335,7 @@ export function getClientConsentMode(options?: {
   if (cookieHeader === null) {
     return "opt_in";
   }
-  const values = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+  const values = readRawCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
   if (values.length > 0) {
     return parseConsentModeCookie(cookieHeader);
   }
@@ -412,61 +454,6 @@ export function isGlobalPrivacyControlEnabled(options?: PrivacySignalOptions): b
   return false;
 }
 
-export function isDoNotTrackEnabled(options?: PrivacySignalOptions): boolean {
-  const nav =
-    options?.navigator !== undefined
-      ? options.navigator
-      : typeof navigator !== "undefined"
-        ? (navigator as PrivacySignalOptions["navigator"])
-        : null;
-  const win =
-    options?.window !== undefined
-      ? options.window
-      : typeof window !== "undefined"
-        ? (window as unknown as PrivacySignalOptions["window"])
-        : null;
-
-  try {
-    if (nav) {
-      const dnt = nav.doNotTrack;
-      if (dnt === "1" || dnt === "yes") return true;
-    }
-  } catch {
-    return true;
-  }
-
-  try {
-    if (nav) {
-      const msDnt = nav.msDoNotTrack;
-      if (msDnt === "1") return true;
-    }
-  } catch {
-    return true;
-  }
-
-  try {
-    if (win) {
-      const winDnt = win.doNotTrack;
-      if (winDnt === "1") return true;
-    }
-  } catch {
-    return true;
-  }
-
-  try {
-    const cookieHeader =
-      options?.cookieHeader !== undefined ? options.cookieHeader : getDocumentCookieSafe();
-    if (cookieHeader === null) return true;
-    if (readCookieValues(cookieHeader, DNT_COOKIE).some((v) => v === "1")) {
-      return true;
-    }
-  } catch {
-    return true;
-  }
-
-  return false;
-}
-
 export function isDoNotSellOrShareEnabled(cookieHeader?: string | null): boolean {
   try {
     const raw = cookieHeader !== undefined ? cookieHeader : getDocumentCookieSafe();
@@ -482,20 +469,12 @@ export function isDoNotSellOrShareEnabled(cookieHeader?: string | null): boolean
 }
 
 /**
- * Canonical marketing opt-out signal helper (strict precedence: gpc > dnt > dnss).
+ * Canonical marketing opt-out signal helper (strict precedence: gpc > dnss).
  */
 export function marketingOptOutSignal(options?: PrivacySignalOptions): MarketingOptOutSignal {
   if (isGlobalPrivacyControlEnabled(options)) return "gpc";
-  if (isDoNotTrackEnabled(options)) return "dnt";
   if (isDoNotSellOrShareEnabled(options?.cookieHeader)) return "dnss";
   return null;
-}
-
-/**
- * Returns true when browser GPC or DNT is active (used by KeployUICapture pre-import gate).
- */
-export function isPrivacySignalEnabled(options?: PrivacySignalOptions): boolean {
-  return isGlobalPrivacyControlEnabled(options) || isDoNotTrackEnabled(options);
 }
 
 /**
@@ -974,10 +953,9 @@ export async function applyConsentChoices(
 ): Promise<CookieConsentPreferences> {
   const effective: OptionalConsentChoices = {
     analytics: Boolean(choices.analytics),
-    marketing:
-      isGlobalPrivacyControlEnabled() || isDoNotTrackEnabled()
-        ? false
-        : Boolean(choices.marketing),
+    marketing: isGlobalPrivacyControlEnabled()
+      ? false
+      : Boolean(choices.marketing),
     functional: Boolean(choices.functional),
   };
 
@@ -1229,7 +1207,6 @@ export function getMarketingConsentSignalPayload(
   options?: CategoryAllowedOptions
 ): MarketingConsentSignalPayload {
   const gpc = isGlobalPrivacyControlEnabled(options);
-  const dnt = isDoNotTrackEnabled(options);
   const cookieHeader =
     options?.cookieHeader !== undefined ? options.cookieHeader : getDocumentCookieSafe();
   const cookieChoice = parseConsentChoiceCookies(cookieHeader);
@@ -1249,7 +1226,6 @@ export function getMarketingConsentSignalPayload(
     marketingConsent,
     consentSource: hasExplicitChoice ? "choice" : "default",
     gpc,
-    dnt,
   };
 }
 

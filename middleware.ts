@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
   CONSENT_MODE_COOKIE,
-  DNT_COOKIE,
   SEC_GPC_COOKIE,
   UPSTREAM_CONSENT_MODE_HEADER,
   readCookieValues,
+  readRawCookieValues,
   resolveConsentModeFromHeaders,
+  resolveCookieOptInRegions,
 } from "./lib/cookie-consent";
 
 const NO_STORE_CACHE_CONTROL = "private, no-store, no-cache, must-revalidate";
@@ -72,15 +73,24 @@ export async function middleware(request: NextRequest) {
   const isGet = !request.method || request.method.toUpperCase() === "GET";
   if (isGet && !isNextDataRequest(request)) {
     const hasUpstreamWriter = request.headers.get(UPSTREAM_CONSENT_MODE_HEADER) !== null;
+    const hasSecGPC = request.headers.get("sec-gpc")?.trim() === "1";
+
     if (!hasUpstreamWriter) {
-      const trustedCloudFront = await isTrustedCloudFrontRequest(request.headers);
-      const mode = resolveConsentModeFromHeaders(request.headers, { trustedCloudFront });
+      const optInRegions = resolveCookieOptInRegions();
+      const trustedCloudFront =
+        optInRegions === "EEA_UK_CH"
+          ? await isTrustedCloudFrontRequest(request.headers)
+          : false;
+      const mode = resolveConsentModeFromHeaders(request.headers, {
+        trustedCloudFront,
+        optInRegions,
+      });
       const secure = isSecureRequest(request);
       const cookieHeader = request.headers.get("cookie") ?? "";
-      const incomingModeValues = readCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
+      const incomingModeValues = readRawCookieValues(cookieHeader, CONSENT_MODE_COOKIE);
 
       // Write keploy_consent_mode ONLY when hit directly (no upstream writer) AND
-      // incoming cookie is absent, differs, or has conflicting duplicates.
+      // incoming cookie is absent, differs, malformed, or has duplicates.
       const incomingMatchesMode =
         incomingModeValues.length === 1 && incomingModeValues[0] === mode;
       if (!incomingMatchesMode) {
@@ -92,9 +102,8 @@ export async function middleware(request: NextRequest) {
         });
       }
 
-      // Mirror Sec-GPC / DNT headers for standalone / preview hits so client-side
-      // marketingOptOutSignal() sees HTTP privacy signals even when JS getters are unset.
-      const hasSecGPC = request.headers.get("sec-gpc")?.trim() === "1";
+      // Mirror Sec-GPC header for standalone / preview hits so client-side
+      // marketingOptOutSignal() sees HTTP GPC even when JS getters are unset.
       const incomingGpcValues = readCookieValues(cookieHeader, SEC_GPC_COOKIE);
       if (hasSecGPC && !(incomingGpcValues.length === 1 && incomingGpcValues[0] === "1")) {
         response.cookies.set(SEC_GPC_COOKIE, "1", {
@@ -112,25 +121,10 @@ export async function middleware(request: NextRequest) {
           secure,
         });
       }
+    }
 
-      const hasDnt = request.headers.get("dnt")?.trim() === "1";
-      const incomingDntValues = readCookieValues(cookieHeader, DNT_COOKIE);
-      if (hasDnt && !(incomingDntValues.length === 1 && incomingDntValues[0] === "1")) {
-        response.cookies.set(DNT_COOKIE, "1", {
-          path: "/",
-          sameSite: "lax",
-          httpOnly: false,
-          secure,
-        });
-      } else if (!hasDnt && incomingDntValues.length > 0) {
-        response.cookies.set(DNT_COOKIE, "", {
-          path: "/",
-          maxAge: 0,
-          sameSite: "lax",
-          httpOnly: false,
-          secure,
-        });
-      }
+    if (hasSecGPC) {
+      response.headers.set("Cache-Control", NO_STORE_CACHE_CONTROL);
     }
   }
 

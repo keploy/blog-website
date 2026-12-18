@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
 import { isNextDataRequest, middleware } from "../../middleware";
@@ -9,7 +9,6 @@ import {
   CONSENT_STORAGE_KEY,
   CONSENT_TTL_DAYS,
   CONSENT_TTL_MS,
-  DNT_COOKIE,
   OPT_IN_COUNTRIES,
   REGION_UNKNOWN,
   SEC_GPC_COOKIE,
@@ -54,6 +53,15 @@ function makeStorage(initial: Record<string, string> = {}) {
 }
 
 describe("blog-website cookie-consent core", () => {
+  let savedOptInRegions: string | undefined;
+  beforeEach(() => {
+    savedOptInRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+  });
+  afterEach(() => {
+    if (savedOptInRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+    else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = savedOptInRegions;
+  });
+
   it("requires explicit opt-in for all 39 EEA, EU outermost regions, UK, and Switzerland codes", () => {
     assert.equal(OPT_IN_COUNTRIES.length, 39);
     for (const code of OPT_IN_COUNTRIES) {
@@ -212,19 +220,19 @@ describe("blog-website cookie-consent core", () => {
     assert.equal(readStoredConsent(makeStorage({ [CONSENT_STORAGE_KEY]: "custom" })), null);
     assert.equal(normalizeGeoCountry("ZZ"), REGION_UNKNOWN);
 
-    assert.deepEqual(getDefaultModalChoices("opt_in", null, { cookieHeader: "", navigator: {}, window: {} }), {
+    assert.deepEqual(getDefaultModalChoices("opt_in", null, { cookieHeader: "", navigator: {} }), {
       analytics: false,
       marketing: false,
       functional: false,
     });
-    assert.deepEqual(getDefaultModalChoices("opt_out", null, { cookieHeader: "", navigator: {}, window: {} }), {
+    assert.deepEqual(getDefaultModalChoices("opt_out", null, { cookieHeader: "", navigator: {} }), {
       analytics: true,
       marketing: true,
       functional: true,
     });
     const storedAllOn = saveConsentPreferences({ analytics: true, marketing: true, functional: true }, storage);
     assert.deepEqual(
-      getDefaultModalChoices("opt_in", storedAllOn, { cookieHeader: "", navigator: {}, window: {} }),
+      getDefaultModalChoices("opt_in", storedAllOn, { cookieHeader: "", navigator: {} }),
       {
         analytics: true,
         marketing: true,
@@ -287,21 +295,30 @@ describe("blog-website cookie-consent core", () => {
 });
 
 describe("blog-website middleware consent cookie handling", () => {
-  it("enforces single writer rule, no-store on Set-Cookie, verified CloudFront geo, and standalone GPC/DNT mirroring", async () => {
+  let savedOptInRegions: string | undefined;
+  beforeEach(() => {
+    savedOptInRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+  });
+  afterEach(() => {
+    if (savedOptInRegions === undefined) delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+    else process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = savedOptInRegions;
+  });
+
+  it("enforces global default-on (NONE), single writer rule, no-store on Set-Cookie/GPC (ignoring DNT), and dormant EEA_UK_CH geo hook", async () => {
     const prevSecret = process.env.CLOUDFRONT_ORIGIN_SECRET;
     const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     process.env.CLOUDFRONT_ORIGIN_SECRET = "unit-test-origin-secret";
     try {
-      // Standalone DE hit writes opt_in + private, no-store.
-      const deReq = new NextRequest("https://keploy.io/blog", {
+      // Default (unset -> NONE): standalone DE hit writes opt_out + private, no-store.
+      const defaultDeReq = new NextRequest("https://keploy.io/blog", {
         headers: { "x-vercel-ip-country": "DE" },
       });
-      assert.equal(isNextDataRequest(deReq), false);
-      const deRes = await middleware(deReq);
-      assert.equal(deRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+      assert.equal(isNextDataRequest(defaultDeReq), false);
+      const defaultDeRes = await middleware(defaultDeReq);
+      assert.equal(defaultDeRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_out");
       assert.equal(
-        deRes.headers.get("cache-control"),
+        defaultDeRes.headers.get("cache-control"),
         "private, no-store, no-cache, must-revalidate"
       );
 
@@ -329,6 +346,50 @@ describe("blog-website middleware consent cookie handling", () => {
       assert.equal(returningUsRes.headers.get("set-cookie"), null);
       assert.equal(returningUsRes.headers.get("cache-control"), null);
 
+      // Standalone Sec-GPC mirrors to keploy_sec_gpc=1 and forces no-store,
+      // while DNT: 1 is ignored (never sets keploy_dnt or triggers no-store).
+      const privacyReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-vercel-ip-country": "US",
+          "sec-gpc": "1",
+          dnt: "1",
+        },
+      });
+      const privacyRes = await middleware(privacyReq);
+      assert.equal(privacyRes.cookies.get(SEC_GPC_COOKIE)?.value, "1");
+      assert.equal(privacyRes.cookies.get("keploy_dnt"), undefined);
+      assert.equal(
+        privacyRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
+
+      // Returning visitor sending DNT: 1 alone with matching mode cookie is treated
+      // identically to a request with no header (zero Set-Cookie, no forced no-store).
+      const dntOnlyReq = new NextRequest("https://keploy.io/blog", {
+        headers: {
+          "x-vercel-ip-country": "US",
+          dnt: "1",
+          cookie: `${CONSENT_MODE_COOKIE}=opt_out`,
+        },
+      });
+      const dntOnlyRes = await middleware(dntOnlyReq);
+      assert.equal(dntOnlyRes.cookies.get("keploy_dnt"), undefined);
+      assert.equal(dntOnlyRes.headers.get("set-cookie"), null);
+      assert.equal(dntOnlyRes.headers.get("cache-control"), null);
+
+      // Dormant EEA_UK_CH hook: enforces regional opt_in + verified CloudFront geo.
+      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
+
+      const deReq = new NextRequest("https://keploy.io/blog", {
+        headers: { "x-vercel-ip-country": "DE" },
+      });
+      const deRes = await middleware(deReq);
+      assert.equal(deRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
+      assert.equal(
+        deRes.headers.get("cache-control"),
+        "private, no-store, no-cache, must-revalidate"
+      );
+
       // Standalone fresh US hit writes opt_out + private, no-store.
       const usReq = new NextRequest("https://keploy.io/blog", {
         headers: { "x-vercel-ip-country": "US" },
@@ -351,7 +412,7 @@ describe("blog-website middleware consent cookie handling", () => {
       const cfVerifiedDeRes = await middleware(cfVerifiedDeReq);
       assert.equal(cfVerifiedDeRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
 
-      // Unverified CloudFront-Viewer-Country is ignored.
+      // Unverified CloudFront-Viewer-Country is ignored and fails closed to opt_in.
       const cfSpoofedUsReq = new NextRequest("https://keploy.io/blog", {
         headers: {
           "x-keploy-origin-secret": "wrong-secret",
@@ -360,22 +421,6 @@ describe("blog-website middleware consent cookie handling", () => {
       });
       const cfSpoofedUsRes = await middleware(cfSpoofedUsReq);
       assert.equal(cfSpoofedUsRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_in");
-
-      // Standalone Sec-GPC / DNT headers mirror to cookies and force no-store.
-      const privacyReq = new NextRequest("https://keploy.io/blog", {
-        headers: {
-          "x-vercel-ip-country": "US",
-          "sec-gpc": "1",
-          dnt: "1",
-        },
-      });
-      const privacyRes = await middleware(privacyReq);
-      assert.equal(privacyRes.cookies.get(SEC_GPC_COOKIE)?.value, "1");
-      assert.equal(privacyRes.cookies.get(DNT_COOKIE)?.value, "1");
-      assert.equal(
-        privacyRes.headers.get("cache-control"),
-        "private, no-store, no-cache, must-revalidate"
-      );
     } finally {
       if (prevSecret === undefined) delete process.env.CLOUDFRONT_ORIGIN_SECRET;
       else process.env.CLOUDFRONT_ORIGIN_SECRET = prevSecret;
