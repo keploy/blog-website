@@ -19,6 +19,17 @@ const sideBySideSvg = `${S3_ASSET_BASE}/images/sidebyside-transparent.svg`;
 const glassDropdown =
   "relative overflow-hidden backdrop-blur-[60px] bg-gray-200/95 bg-gradient-to-br from-white/85 via-gray-200/95 to-gray-300/90 border border-gray-200/70 shadow-[0_22px_54px_rgba(15,23,42,0.22)]";
 
+// Reusable dropdown indicator: rotates when its menu is open (hover on desktop,
+// expanded on mobile) so every navbar item behaves the same way.
+function DropdownChevron({ open, className = "" }: { open: boolean; className?: string }) {
+  return (
+    <ChevronDown
+      aria-hidden="true"
+      className={`transition-transform duration-200 ${open ? "rotate-180" : ""} ${className}`}
+    />
+  );
+}
+
 // Reusable component for mobile category dropdown (Technology/Community)
 function MobileCategoryDropdown({
   categoryName,
@@ -44,7 +55,7 @@ function MobileCategoryDropdown({
         aria-label={`Toggle ${categoryName} posts dropdown`}
       >
         <span className="font-semibold text-[15px] text-black/90">{categoryName}</span>
-        <ChevronDown className={`w-4 h-4 text-neutral-500 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+        <DropdownChevron open={isOpen} className="w-4 h-4 text-neutral-500" />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-2.5 space-y-2">
         <div className="space-y-2 border-l-2 border-neutral-200/40 pl-4 ml-2">
@@ -232,7 +243,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
               className={`${(showTechDropdown || showCommunityDropdown || resourcesOpen) && !showTechDropdown ? 'text-black/50' : 'text-foreground'} transition-colors text-[13px] lg:text-[15px] font-medium py-2 px-0.5 lg:px-1 inline-flex items-center gap-0.5 lg:gap-1.5 align-middle whitespace-nowrap ${linkHoverTech ? 'underline underline-offset-2 decoration-1 decoration-neutral-400' : ''}`}
             >
               <span>Technology</span>
-              <ChevronDown className="w-3.5 h-3.5 md:w-3 md:h-3 lg:w-3.5 lg:h-3.5 opacity-80" />
+              <DropdownChevron open={showTechDropdown} className="w-3.5 h-3.5 md:w-3 md:h-3 lg:w-3.5 lg:h-3.5 opacity-80" />
             </Link>
           </div>
           {showTechDropdown && (
@@ -302,7 +313,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
               className={`${(showTechDropdown || showCommunityDropdown || resourcesOpen) && !showCommunityDropdown ? 'text-black/50' : 'text-foreground'} transition-colors text-[13px] lg:text-[15px] font-medium py-2 px-0.5 lg:px-1 inline-flex items-center gap-0.5 lg:gap-1.5 align-middle whitespace-nowrap ${linkHoverCommunity ? 'underline underline-offset-2 decoration-1 decoration-neutral-400' : ''}`}
             >
               <span>Community</span>
-              <ChevronDown className="w-3.5 h-3.5 md:w-3 md:h-3 lg:w-3.5 lg:h-3.5 opacity-80" />
+              <DropdownChevron open={showCommunityDropdown} className="w-3.5 h-3.5 md:w-3 md:h-3 lg:w-3.5 lg:h-3.5 opacity-80" />
             </Link>
           </div>
           {showCommunityDropdown && (
@@ -371,7 +382,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
               className={`${(showTechDropdown || showCommunityDropdown || resourcesOpen) && !resourcesOpen ? 'text-black/50' : 'text-foreground'} transition-colors text-[13px] lg:text-[15px] font-medium py-2 px-0.5 lg:px-1 inline-flex items-center gap-0.5 lg:gap-1.5 align-middle whitespace-nowrap`}
             >
               <span>Resources</span>
-              <ChevronDown className="w-3.5 h-3.5 md:w-3 md:h-3 lg:w-3.5 lg:h-3.5 opacity-80" />
+              <DropdownChevron open={resourcesOpen} className="w-3.5 h-3.5 md:w-3 md:h-3 lg:w-3.5 lg:h-3.5 opacity-80" />
             </button>
           </div>
           {resourcesOpen && (
@@ -566,7 +577,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
                       aria-label="Toggle Resources dropdown"
                     >
                       <span className="font-semibold text-[15px] text-black/90">Resources</span>
-                      <ChevronDown className={`w-4 h-4 text-neutral-500 transition-transform duration-200 ${mobileResourcesOpen ? 'rotate-180' : ''}`} />
+                      <DropdownChevron open={mobileResourcesOpen} className="w-4 h-4 text-neutral-500" />
                     </CollapsibleTrigger>
                     <CollapsibleContent className="mt-2.5 space-y-2">
                       {/* Nested sub-items with visual hierarchy */}
