@@ -2,6 +2,7 @@ import Head from "next/head";
 import Layout from "../../components/layout";
 import Header from "../../components/header";
 import Container from "../../components/container";
+import Breadcrumbs from "../../components/breadcrumbs";
 import {
   getAllPosts,
   getContent,
@@ -92,6 +93,13 @@ export default function AuthorPage({ preview, filteredPosts, content }) {
         {/* Fonts self-hosted via next/font in _app.tsx */}
         <Header />
         <Container>
+          <Breadcrumbs
+            items={[
+              { name: "Authors", href: "/authors" },
+              { name: authorName },
+            ]}
+            className="mb-2"
+          />
           <PostByAuthorMapping filteredPosts={filteredPosts} Content={content} />
         </Container>
       </Layout>

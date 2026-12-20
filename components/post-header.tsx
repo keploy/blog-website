@@ -4,6 +4,7 @@ import Categories from "./categories";
 import PostHeaderAuthors from "./PostHeaderAuthors";
 import SummarizeWithAI from "./SummarizeWithAI";
 import PreferredSourceButton from "./PreferredSourceButton";
+import { ReactNode } from "react";
 
 export default function PostHeader({
   title,
@@ -15,10 +16,23 @@ export default function PostHeader({
   BlogReviewer,
   TimeToRead,
   tags,
+  breadcrumb,
+}: {
+  title?: any;
+  coverImage?: any;
+  date?: any;
+  author?: any;
+  categories?: any;
+  BlogWriter?: any;
+  BlogReviewer?: any;
+  TimeToRead?: any;
+  tags?: any;
+  breadcrumb?: ReactNode;
 }) {
   return (
     <div className="xl:grid xl:grid-cols-[minmax(0,780px)_284px] xl:justify-center min-[1440px]:block">
       <div className="max-w-[780px] w-full mx-auto px-4 sm:px-6">
+        {breadcrumb ? <div className="mt-2 mb-4 md:mt-4">{breadcrumb}</div> : null}
         {/* 1. Cover image — top banner with rounded corners (LCP element, priority=true) */}
         <div className="w-full rounded-xl overflow-hidden mb-8">
           <CoverImage title={title} coverImage={coverImage} priority={true} />
