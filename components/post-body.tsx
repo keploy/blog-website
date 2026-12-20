@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, Fragment, useMemo, ReactNode } from "react";
 import TOC from "./TableContents";
+import StickyShare from "./StickyShare";
 import { IoCopyOutline, IoCheckmarkOutline } from "react-icons/io5";
 import styles from "./post-body.module.css";
 import dynamic from "next/dynamic";
@@ -671,6 +672,9 @@ export default function PostBody({
 
         {/* Center — Article content (900px max, matching PostHeader) */}
         <div data-testid="post-content" className="max-w-[780px] w-full mx-auto px-4 sm:px-6 min-w-0" id="post-body-check">
+          {/* Share bar that follows the reader in the single-column layout,
+              where the right sidebar is below the article. */}
+          <StickyShare />
           {slug === "how-to-compare-two-json-files" && <JsonDiffViewer />}
           <div className="post-content-wrapper">{renderedContent}</div>
           <hr className="border-gray-300 mt-10 mb-10" />
