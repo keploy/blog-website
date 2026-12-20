@@ -1,7 +1,9 @@
 import React, { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import SubscribeNewsletter from "./subscribe-newsletter";
+import type { PopularPostItem } from "../lib/popular-posts";
 import {
   AD_BANNERS,
   pickBannerForPage,
@@ -346,11 +348,89 @@ function SidebarAdBanner() {
   );
 }
 
+/* ── Most Popular ── */
+function SidebarMostPopular({
+  posts,
+  idSuffix,
+}: {
+  posts: PopularPostItem[];
+  idSuffix: string;
+}) {
+  if (!posts.length) return null;
+  const headingId = `sidebar-most-popular-heading-${idSuffix}`;
+
+  return (
+    <nav
+      aria-labelledby={headingId}
+      data-testid={`sidebar-most-popular-${idSuffix}`}
+    >
+      <h3
+        id={headingId}
+        className="font-bold text-base mb-3"
+        style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "#1D2022" }}
+      >
+        Most Popular
+      </h3>
+
+      <ul className="flex flex-col gap-3">
+        {posts.map((post, index) => (
+          <li key={post.slug}>
+            <Link
+              href={post.href}
+              className="group flex items-start gap-3 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2"
+            >
+              {post.imageUrl ? (
+                <span className="relative block h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-gray-100">
+                  <Image
+                    src={post.imageUrl}
+                    alt=""
+                    width={48}
+                    height={48}
+                    sizes="48px"
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-base font-bold text-orange-500"
+                >
+                  {index + 1}
+                </span>
+              )}
+
+              <span className="min-w-0">
+                <span
+                  className="block text-sm font-semibold leading-snug line-clamp-2 transition-colors duration-200 group-hover:text-orange-600"
+                  style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "#1D2022" }}
+                  // Same trusted WordPress title HTML other post cards render.
+                  dangerouslySetInnerHTML={{ __html: post.title }}
+                />
+                {post.label && (
+                  <span
+                    className="mt-1 block truncate text-xs"
+                    style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}
+                  >
+                    {post.label}
+                  </span>
+                )}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 /* ── Composed Sidebar ── */
 export default function BlogSidebar({
   placement = "inline",
+  popularPosts = [],
 }: {
   placement?: "desktop" | "inline";
+  /** Shaped in getStaticProps (lib/popular-posts) so this stays a dumb list. */
+  popularPosts?: PopularPostItem[];
 }) {
   return (
     <div
@@ -361,6 +441,14 @@ export default function BlogSidebar({
       <div data-testid={`sidebar-share-${placement}`}>
         <SidebarShare />
       </div>
+
+      {/* Most Popular */}
+      {popularPosts.length > 0 && (
+        <>
+          <hr className="border-0 border-t-2 border-dashed border-gray-300" />
+          <SidebarMostPopular posts={popularPosts} idSuffix={placement} />
+        </>
+      )}
 
       {/* Dashed divider */}
       <hr className="border-0 border-t-2 border-dashed border-gray-300" />

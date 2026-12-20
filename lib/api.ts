@@ -1,4 +1,6 @@
-const API_URL = process.env.WORDPRESS_API_URL || process.env.NEXT_PUBLIC_WORDPRESS_API_URL
+import type { PopularPostInput } from "./popular-posts";
+
+const API_URL = process.env.WORDPRESS_API_URL || process.env.NEXT_PUBLIC_WORDPRESS_API_URL;
 
 /**
  * Normalize a post node from WordPress — default null title/excerpt to empty
@@ -712,6 +714,52 @@ export async function getMoreStoriesForSlugs(tags, slug) {
     techMoreStories: { edges: stories.map((node) => ({ node })) },
     communityMoreStories: { edges: stories.map((node) => ({ node })) },
   };
+}
+
+/** Shared "Most Popular" sidebar candidates, keyed by category. */
+const popularPostsMemo = createMemo<PopularPostInput[]>();
+
+/**
+ * Candidates for the "Most Popular" sidebar on post pages.
+ *
+ * WordPress exposes no view or engagement count, so "popular" is a
+ * deterministic stand-in: the most recent posts in the same category as the
+ * post being read (the issue allows an initial selected list; this is the
+ * closest honest signal available from existing post data). Fetching more
+ * than the sidebar shows leaves enough after the current post is excluded.
+ * Memoized per category because every post in a category asks for the same
+ * list, and a failed lookup degrades to an empty sidebar rather than failing
+ * the whole post page.
+ */
+export async function getPopularPosts(categoryName: string) {
+  try {
+    return await popularPostsMemo(`popular:${categoryName}`, () =>
+      fetchAPI(
+        `
+        query PopularPosts($categoryName: String!) {
+          posts(
+            first: 12
+            where: { orderby: { field: DATE, order: DESC }, categoryName: $categoryName }
+          ) {
+            edges {
+              node {
+                title
+                slug
+                featuredImage { node { sourceUrl } }
+                tags { edges { node { name } } }
+                categories { edges { node { name } } }
+              }
+            }
+          }
+        }
+        `,
+        { variables: { categoryName } }
+      ).then((result) => result?.posts?.edges?.map(({ node }) => node) || [])
+    );
+  } catch (error) {
+    console.error("Error in getPopularPosts:", error);
+    return [];
+  }
 }
 
 export async function getPostsByAuthorName(authorName: string) {
