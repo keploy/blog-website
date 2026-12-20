@@ -43,10 +43,13 @@ export default function PostCard({
   return (
     <animated.div
       data-testid="post-card"
-      className="bg-white rounded-lg border border-gray-200 hover:border-orange-300 hover:shadow-lg transition-all duration-300 overflow-hidden group"
+      // h-full + flex column: every card in a grid row stretches to the same
+      // height, and the fixed image/slot heights below keep that true across
+      // rows too, whatever the source image or copy length is.
+      className="group flex h-full flex-col overflow-hidden rounded-lg border border-gray-200 bg-white transition-all duration-300 hover:border-orange-300 hover:shadow-lg"
       style={springStyles}
     >
-      <div className="aspect-video overflow-hidden">
+      <div className="aspect-video w-full shrink-0 overflow-hidden bg-gray-100">
         {coverImage && (
           <CoverImage
             title={title}
@@ -61,9 +64,11 @@ export default function PostCard({
           />
         )}
       </div>
-      <div className="p-6">
+      <div className="flex flex-1 flex-col p-6">
         <h3
-          className="mb-3 leading-tight"
+          // Reserve two title lines so the meta row and excerpt start at the
+          // same offset on every card, even when a title is only one line.
+          className="mb-3 min-h-[3rem] leading-tight"
           style={{
             fontFamily: 'var(--font-dm-sans), sans-serif',
             fontSize: "20px",
@@ -77,15 +82,17 @@ export default function PostCard({
             dangerouslySetInnerHTML={{ __html: title }}
           />
         </h3>
-        <div className="flex items-center gap-2 mb-4">
-          <span className="text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>{author ? author : "Anonymous"}</span>
-          <span className="text-gray-300">•</span>
-          <span className="text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>
+        <div className="mb-4 flex items-center gap-2">
+          <span className="min-w-0 truncate text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>{author ? author : "Anonymous"}</span>
+          <span className="shrink-0 text-gray-300">•</span>
+          <span className="shrink-0 whitespace-nowrap text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>
             <Date dateString={date} />
           </span>
         </div>
         <div
-          className="line-clamp-3"
+          // Three excerpt lines are always reserved, so a short excerpt does
+          // not make its card shorter than its neighbours.
+          className="line-clamp-3 min-h-[72px]"
           style={{
             fontFamily: 'var(--font-dm-sans), sans-serif',
             fontSize: "15px",
