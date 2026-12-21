@@ -511,6 +511,9 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
         >
           {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </Button>
+        <div className="border-2 border-orange-400/80 rounded-full" aria-label="VS Code installs">
+          <Vscode />
+        </div>
       </div>
 
       {/* Mobile Menu Dropdown - Extends from top bar */}
