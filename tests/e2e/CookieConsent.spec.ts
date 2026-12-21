@@ -262,7 +262,7 @@ test.describe("blog-website cookie consent gating", () => {
 
       await page.goto("", { waitUntil: "load" });
       await expect(page.getByTestId("cookie-banner")).toBeVisible();
-      await page.getByRole("button", { name: "OK" }).click();
+      await page.getByTestId("cookie-banner-ok").click();
       await expect(page.getByTestId("cookie-banner")).toHaveCount(0);
 
       await interactAndScroll(page);
