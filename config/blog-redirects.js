@@ -261,6 +261,16 @@ const blogRedirects = [
     destination: '/community/testing-pyramid',
     permanent: true,
   },
+  {
+    source: '/community/code-quality-with-automated-tools',
+    destination: '/community/static-code-analysis',
+    permanent: true,
+  },
+  {
+    source: '/technology/code-quality-with-automated-tools',
+    destination: '/community/static-code-analysis',
+    permanent: true,
+  },
 ]
 
 module.exports = { blogRedirects }
