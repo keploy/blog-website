@@ -1,11 +1,14 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/router";
-import { Marquee } from "./Marquee";
 import Tweets from "../services/Tweets";
 import { S3_ASSET_BASE } from "../lib/constants";
-const firstRow = Tweets.slice(0, Tweets.length / 2);
-const secondRow = Tweets.slice(Tweets.length / 2);
+// Four columns keeps every testimonial readable at a glance instead of
+// hiding half the set behind a marquee; the grid wraps to two columns on
+// tablets and one on phones.
+const testimonialColumns = Array.from({ length: 4 }, (_, column) =>
+  Tweets.filter((_, index) => index % 4 === column)
+);
 
 const ReviewCard = ({
   avatar,
@@ -71,49 +74,19 @@ const ReviewCard = ({
 
 
 const TwitterTestimonials = () => {
-  const marqueeRef = useRef<HTMLDivElement | null>(null);
-  // Pause the infinite marquees while the section is off-screen so they don't
-  // burn compositor/CPU (and battery on mobile) when nobody's watching. Start
-  // paused; the observer resumes them ~200px before they scroll into view, so
-  // the viewer always sees continuous motion — resume is seamless (CSS
-  // animation-play-state continues, no reset).
-  const [paused, setPaused] = useState(true);
-
-  useEffect(() => {
-    const node = marqueeRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") {
-      setPaused(false); // fail open — animate if we can't observe.
-      return;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => setPaused(!entry.isIntersecting),
-      { rootMargin: "200px" }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
   return (
     <div className="">
       <h3 className="text-center lg:text-left bg-gradient-to-r from-orange-200 to-orange-100 bg-[length:100%_20px] bg-no-repeat bg-left-bottom w-max mb-6 text-3xl lg:text-4xl heading1 md:text-4xl font-bold tracking-tighter leading-tight mt-16">
         What our community thinks
       </h3>
-      <div
-        ref={marqueeRef}
-        className="relative flex mb-8 h-[700px] w-full flex-col items-center justify-center overflow-hidden rounded-lg bg-transparent marquee-mask"
-      >
-
-        <Marquee paused={paused} pauseOnHover repeat={2} className="[--duration:17s]">
-          {firstRow.map((tweet) => (
-            <ReviewCard key={tweet.id} {...tweet} />
-          ))}
-        </Marquee>
-        <Marquee paused={paused} reverse pauseOnHover repeat={2} className="[--duration:17s]">
-          {secondRow.map((tweet) => (
-            <ReviewCard key={tweet.id} {...tweet} />
-          ))}
-        </Marquee>
-
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {testimonialColumns.map((column, columnIndex) => (
+          <div key={columnIndex} className="flex flex-col gap-4">
+            {column.map((tweet) => (
+              <ReviewCard key={tweet.id} {...tweet} />
+            ))}
+          </div>
+        ))}
       </div>
     </div>
   );
