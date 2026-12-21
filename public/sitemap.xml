@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-21</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-21</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -954,15 +954,6 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2023/08/Code-Integrity-Explained-e1706078363557.webp</image:loc>
       <image:title>Code Integrity Explained: Building Trust in Software</image:title>
-    </image:image>
-  </url>
-  <url>
-    <loc>https://keploy.io/blog/community/code-quality-with-automated-tools</loc>
-    <lastmod>2025-06-19</lastmod>
-    <priority>0.70</priority>
-    <image:image>
-      <image:loc>https://wp.keploy.io/wp-content/uploads/2025/03/How-Static-Code-Analysis-Improves-Code-Quality-Security.jpg</image:loc>
-      <image:title>Improve code quality by using static analysis tools for fewer bugs, better security, and streamlined reviews</image:title>
     </image:image>
   </url>
   <url>
@@ -2235,7 +2226,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/mastering-the-redo-shortcut-key-a-guide-for-efficient-workflows</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2026-12-21</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2024/12/keploy_92635_redo_shortcut_key_add_tech_guy_using_ctrl__Y_on__2c8fbd03-757f-4d7f-901d-83e060f45e2b_2.webp</image:loc>
