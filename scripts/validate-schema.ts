@@ -325,6 +325,28 @@ const RULES: Array<(nodes: Node[]) => Finding[]> = [
     }
     return out;
   },
+
+  // R7 (blog-specific): Google requires name, thumbnailUrl and uploadDate on a
+  // VideoObject; without them it may ignore the video entirely (why #411 skipped it).
+  (nodes) => {
+    const out: Finding[] = [];
+    for (const n of nodes) {
+      if (!typesOf(n).has("videoobject")) continue;
+      for (const field of ["name", "thumbnailUrl", "uploadDate"]) {
+        const v = n.data[field];
+        const values = (Array.isArray(v) ? v : [v]).filter((x) => typeof x !== "string" || x.trim() !== "");
+        if (values.every((x) => x === undefined || x === null)) {
+          out.push({
+            severity: "error",
+            rule: "videoobject-missing-required-field",
+            nodeType: n.type,
+            message: `<${n.type}> is missing "${field}", which Google requires for video features.`,
+          });
+        }
+      }
+    }
+    return out;
+  },
 ];
 
 /** Lint one page's raw JSON-LD blocks. Pure — safe to unit-test with fixtures. */
@@ -390,6 +412,12 @@ function selfTest(): number {
     "@type": "BlogPosting",
     headline: "X",
   });
+  const videoNoThumbnail = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    name: "X",
+    uploadDate: "2026-01-01T00:00:00+00:00",
+  });
   const good = JSON.stringify({
     "@context": "https://schema.org",
     "@type": "FAQPage",
@@ -414,6 +442,7 @@ function selfTest(): number {
   expectRule([JSON.stringify({ "@context": "https://schema.org", name: "no type" })], "missing-type", "flags a top-level node with no @type");
   expectRule([reviewedByOnPost], "reviewedby-non-webpage", "flags reviewedBy on a non-WebPage node");
   expectRule([articleNoDate], "article-missing-recommended-field", "flags Article missing datePublished");
+  expectRule([videoNoThumbnail], "videoobject-missing-required-field", "flags VideoObject missing thumbnailUrl");
   expectClean([good], "clean FAQPage produces no findings");
 
   console.log(ok ? "\nself-test: all passed" : "\nself-test: FAILURES");
