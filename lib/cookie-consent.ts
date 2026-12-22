@@ -15,7 +15,7 @@ export const CONSENT_TTL_DAYS = 365;
 export const CONSENT_TTL_MS = CONSENT_TTL_DAYS * 24 * 60 * 60 * 1000;
 export const CONSENT_COOKIE_MAX_AGE_SECONDS = 31536000;
 export const REGION_UNKNOWN = "unknown";
-export const DEFAULT_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH" as const;
+export const DEFAULT_COOKIE_OPT_IN_REGIONS = "NONE" as const;
 export const LEGACY_CUSTOM_CONSENT_VALUE = "custom";
 export const CONSENT_CHOICE_REGEX = /^v1:a([01-])m([01-])f([01-])$/;
 
@@ -134,13 +134,18 @@ export function resetConsentMirrorGuardForTests(): void {
 }
 
 /**
- * Fail-closed region switch resolver:
- * - Unset, empty string "", or ANY invalid value fails closed to "EEA_UK_CH".
- * - Global default-on activates ONLY on the exact explicit token "NONE".
+ * Region switch resolver:
+ * - Unset, empty string "", or "NONE" defaults to "NONE" (global default-on
+ *   matching keploy.io and app.keploy.io; explicit opt-out, DNSS, and GPC still win).
+ * - Explicit "EEA_UK_CH" enables EEA/UK/CH opt-in mode.
+ * - Any other non-empty invalid token fails closed to "EEA_UK_CH".
  */
 export function resolveCookieOptInRegions(raw?: string | null): CookieOptInRegions {
   const value = raw !== undefined ? raw : process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
-  return value === "NONE" ? "NONE" : DEFAULT_COOKIE_OPT_IN_REGIONS;
+  if (value === undefined || value === null || value === "" || value === "NONE") {
+    return DEFAULT_COOKIE_OPT_IN_REGIONS;
+  }
+  return "EEA_UK_CH";
 }
 
 export function normalizeGeoCountry(countryCode: unknown): string {
@@ -288,6 +293,9 @@ export function getClientConsentMode(options?: {
   cookieHeader?: string | null;
   optInRegions?: string | null;
 }): ConsentMode {
+  if (resolveCookieOptInRegions(options?.optInRegions) === "NONE") {
+    return "opt_out";
+  }
   const cookieHeader =
     options?.cookieHeader !== undefined ? options.cookieHeader : getDocumentCookieSafe();
   if (cookieHeader === null) {
@@ -297,7 +305,7 @@ export function getClientConsentMode(options?: {
   if (values.length > 0) {
     return parseConsentModeCookie(cookieHeader);
   }
-  return resolveCookieOptInRegions(options?.optInRegions) === "NONE" ? "opt_out" : "opt_in";
+  return "opt_in";
 }
 
 function parseTriStateBit(bit: string): boolean | null {
