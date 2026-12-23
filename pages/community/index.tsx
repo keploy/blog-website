@@ -1,6 +1,7 @@
 import Head from "next/head";
 import { GetStaticProps } from "next";
 import Container from "../../components/container";
+import Breadcrumbs from "../../components/breadcrumbs";
 import MoreStories from "../../components/more-stories";
 import HeroPost from "../../components/hero-post";
 import Layout from "../../components/layout";
@@ -62,6 +63,7 @@ export default function Community({ allPosts: { edges, pageInfo }, preview }) {
       </Head>
       <Header />
       <Container>
+        <Breadcrumbs items={[{ name: "Community" }]} className="mt-4" />
         <h1 className="text-3xl md:text-4xl font-bold tracking-tight mt-4 mb-4">
           Keploy Community Blog
         </h1>

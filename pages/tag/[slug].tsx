@@ -4,6 +4,7 @@ import Layout from "../../components/layout";
 import Header from "../../components/header";
 import { GetStaticPaths, GetStaticProps } from "next";
 import Container from "../../components/container";
+import Breadcrumbs from "../../components/breadcrumbs";
 import { getAllPostsFromTags, getAllTags } from "../../lib/api";
 import TagsStories from "../../components/TagsStories";
 import { useRouter } from "next/router";
@@ -58,6 +59,13 @@ export default function PostByTags({ postsByTags, preview, tagSlug: tagSlugProp 
       </Head>
       <Header />
       <Container>
+        <Breadcrumbs
+          items={[
+            { name: "Tags", href: "/tag" },
+            { name: tagDisplay || "Tag" },
+          ]}
+          className="mt-4"
+        />
         <h1 className="text-3xl md:text-4xl font-bold tracking-tight mt-4 mb-4">
           {tagDisplay} posts
         </h1>

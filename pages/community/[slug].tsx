@@ -6,6 +6,7 @@ import { GetStaticPaths, GetStaticProps } from "next";
 import Container from "../../components/container";
 import MoreStories from "../../components/more-stories";
 import Header from "../../components/header";
+import Breadcrumbs from "../../components/breadcrumbs";
 import PostHeader from "../../components/post-header";
 import SectionSeparator from "../../components/section-separator";
 import Layout from "../../components/layout";
@@ -284,6 +285,14 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
                 {/* Fonts self-hosted via next/font in _app.tsx */}
               </Head>
               <PostHeader
+                breadcrumb={
+                  <Breadcrumbs
+                    items={[
+                      { name: "Community", href: "/community" },
+                      { name: safeTitle || "Post" },
+                    ]}
+                  />
+                }
                 title={post?.title || "Loading..."}
                 coverImage={post?.featuredImage}
                 date={post?.date || ""}

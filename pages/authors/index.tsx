@@ -3,6 +3,7 @@ import { getAllAuthors } from "../../lib/api";
 import Layout from "../../components/layout";
 import Header from "../../components/header";
 import Container from "../../components/container";
+import Breadcrumbs from "../../components/breadcrumbs";
 import AuthorMapping from "../../components/AuthorMapping";
 import { HOME_OG_IMAGE_URL } from "../../lib/constants";
 import { Post } from "../../types/post";
@@ -63,6 +64,7 @@ export default function Authors({
       >
         <Header />
         <Container>
+          <Breadcrumbs items={[{ name: "Authors" }]} className="mt-4" />
           <h1 className="bg-gradient-to-r ml-10 from-orange-200 to-orange-100 bg-[length:100%_20px] bg-no-repeat bg-left-bottom w-max mb-8 text-4xl heading1 md:text-4xl font-bold tracking-tighter leading-tight">
             AUTHORS
           </h1>
