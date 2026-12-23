@@ -242,6 +242,12 @@ function handleGraphQL(body) {
         return variables.categoryName === 'community' ? communityPosts : technologyPosts;
     }
 
+    // "Most Popular" sidebar query (lib/api.ts getPopularPosts). Selects on the
+    // operation + variable so the literal-category branches below don't shadow it.
+    if (query.includes('PopularPosts')) {
+        return variables.categoryName === 'community' ? communityPosts : technologyPosts;
+    }
+
     if (query.includes('AllPostsForCategory')) {
         if (variables.categoryName === 'community' || query.includes('categoryName: "community"')) {
             return communityPosts;
