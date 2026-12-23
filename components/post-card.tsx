@@ -4,6 +4,7 @@ import CoverImage from "./cover-image";
 import Link from "next/link";
 import { Post } from "../types/post";
 import { animated, easings, useSpring } from "@react-spring/web";
+import AuthorHoverCard from "./AuthorHoverCard";
 
 export default function PostCard({
   title,
@@ -78,7 +79,9 @@ export default function PostCard({
           />
         </h3>
         <div className="flex items-center gap-2 mb-4">
-          <span className="text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>{author ? author : "Anonymous"}</span>
+          <span className="text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>
+            <AuthorHoverCard name={author ? author : "Anonymous"} />
+          </span>
           <span className="text-gray-300">•</span>
           <span className="text-sm" style={{ fontFamily: 'var(--font-dm-sans), sans-serif', color: "rgb(99, 114, 119)" }}>
             <Date dateString={date} />

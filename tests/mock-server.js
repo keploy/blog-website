@@ -225,6 +225,27 @@ function handleGraphQL(body) {
         return authorPostsResponse;
     }
 
+    if (query.includes('AuthorProfile')) {
+        const name = variables.authorName || 'Tech Author One';
+        return {
+            data: {
+                posts: {
+                    edges: [
+                        {
+                            node: {
+                                ppmaAuthorName: name,
+                                ppmaAuthorImage: '/blog/favicon/Group.png',
+                                content:
+                                    '<div class="pp-author-boxes-avatar"><img src="/blog/favicon/Group.png"/></div>' +
+                                    `<p class="pp-author-boxes-description">${name} is a mock author writing about API testing for the Keploy blog.</p>`,
+                            },
+                        },
+                    ],
+                },
+            },
+        };
+    }
+
     if (query.includes('getContent') || query.includes('postBy')) {
         return postContentResponse;
     }

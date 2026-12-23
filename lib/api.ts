@@ -1,3 +1,5 @@
+import { AuthorProfile, buildAuthorProfile } from "./author-profile";
+
 const API_URL = process.env.WORDPRESS_API_URL || process.env.NEXT_PUBLIC_WORDPRESS_API_URL
 
 /**
@@ -330,6 +332,65 @@ export const REVIEW_AUTHORS = ["neha", "Jain"];
 /** Fetch both reviewing authors, deduped and in parallel. */
 export function getReviewAuthors() {
   return Promise.all(REVIEW_AUTHORS.map(getReviewAuthorDetailsCached));
+}
+
+/** Author hover-card profiles, keyed by display name. */
+const authorProfileMemo = createMemo<AuthorProfile | null>();
+
+/**
+ * Avatar + short bio for a display author (`ppmaAuthorName`), used by the
+ * card hover popup. The bio lives in the PublishPress author box inside post
+ * content, so this reads recent posts by the author and normalises the first
+ * author box it finds (see lib/author-profile.ts). Memoized like the review
+ * authors: every card of the same author shares one request.
+ */
+export async function getAuthorProfile(
+  authorName: string
+): Promise<AuthorProfile | null> {
+  const name = (authorName || "").trim();
+  if (!name) return null;
+
+  return authorProfileMemo(name.toLowerCase(), async () => {
+    // WPGraphQL's authorName filter matches the WP account, which is not
+    // always the PublishPress display name (e.g. "Neha Gupta" is stored under
+    // "neha"). The author page solves this by trying candidate names; do the
+    // same here, keeping only nodes whose display author matches exactly.
+    const candidates = Array.from(
+      new Set([name, name.split(/\s+/)[0]])
+    ).filter(Boolean);
+
+    for (const candidate of candidates) {
+      const data = await fetchAPI(
+        `
+        query AuthorProfile($authorName: String!) {
+          posts(first: 3, where: { orderby: { field: DATE, order: DESC }, authorName: $authorName }) {
+            edges {
+              node {
+                ppmaAuthorName
+                ppmaAuthorImage
+                content
+              }
+            }
+          }
+        }
+        `,
+        { variables: { authorName: candidate } }
+      );
+
+      const nodes = data?.posts?.edges?.map((edge) => edge.node) || [];
+      const matches = nodes.filter(
+        (node) =>
+          (node.ppmaAuthorName || "").trim().toLowerCase() === name.toLowerCase()
+      );
+      if (!matches.length) continue;
+
+      // Older posts may predate the author box: prefer a node that has a bio.
+      const withBio = matches.find((node) => buildAuthorProfile(name, node).bio);
+      return buildAuthorProfile(name, withBio || matches[0]);
+    }
+
+    return null;
+  });
 }
 
 /**
