@@ -187,7 +187,7 @@ export default function TOC({ headings, isList, setIsList }) {
             <div
               ref={scrollContainerRef}
               className="overflow-y-auto [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-gray-300 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-gray-400"
-              style={{ maxHeight: "400px", scrollbarWidth: "thin", scrollbarColor: "#d1d5db transparent" }}
+              style={{ maxHeight: "80vh", scrollbarWidth: "thin", scrollbarColor: "#d1d5db transparent" }}
             >
               {(() => {
                 let h2Count = 0;
