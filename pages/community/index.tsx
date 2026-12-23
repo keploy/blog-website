@@ -51,7 +51,7 @@ export default function Community({ allPosts: { edges, pageInfo }, preview }) {
   return (
     <Layout
       preview={preview}
-      featuredImage={heroPost?.featuredImage?.node.sourceUrl}
+      featuredImage={heroPost?.featuredImage?.node?.sourceUrl}
       Title={PAGE_TITLE}
       Description={`Explore the Keploy community blog for developer stories, open-source contributions, API testing tutorials, and hands-on engineering guides.`}
       structuredData={structuredData}
