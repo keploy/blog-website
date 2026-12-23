@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-22</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-22</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -404,7 +404,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-functional-testing</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/A-Complete-Guide-to-API-Functional-Testing.webp</image:loc>
@@ -457,7 +457,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-services</loc>
-    <lastmod>2026-07-15</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/api-testing-services.webp</image:loc>
@@ -466,7 +466,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-strategies</loc>
-    <lastmod>2026-10-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/API-Testing-Strategies-1.webp</image:loc>
@@ -475,7 +475,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-tools</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/06/api_testing_tools_featured_image_v2-scaled.webp</image:loc>
@@ -2110,7 +2110,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/kubernetes-orchestration</loc>
-    <lastmod>2026-12-22</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/kubernetes-orchestration-hero.webp</image:loc>
@@ -2181,7 +2181,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/mastering-api-test-automation-best-practices-and-tools</loc>
-    <lastmod>2026-07-28</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2023/10/Mastering-API-Test-Automation-e1709840517552.webp</image:loc>
@@ -2804,6 +2804,14 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/05/What-Is-Sandbox-Testing.webp</image:loc>
       <image:title>What Is Sandbox Testing</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/sandbox-testing-tools</loc>
+    <lastmod>2026-12-23</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/00-cover.webp</image:loc>
     </image:image>
   </url>
   <url>
@@ -3672,7 +3680,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/types-of-api-testing</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/api_testing_feature_image-e1776413750405.webp</image:loc>
@@ -4211,7 +4219,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/what-is-api-testing</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/What-Is-API-Testing.webp</image:loc>
