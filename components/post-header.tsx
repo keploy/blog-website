@@ -5,17 +5,27 @@ import PostHeaderAuthors from "./PostHeaderAuthors";
 import SummarizeWithAI from "./SummarizeWithAI";
 import PreferredSourceButton from "./PreferredSourceButton";
 
+interface PostHeaderProps {
+  title: string;
+  coverImage?: any;
+  date?: string;
+  categories?: any[];
+  BlogWriter?: any;
+  BlogReviewer?: any;
+  TimeToRead?: string | number;
+  tags?: any[];
+}
+
 export default function PostHeader({
   title,
   coverImage,
   date,
-  author,
   categories,
   BlogWriter,
   BlogReviewer,
   TimeToRead,
   tags,
-}) {
+}: PostHeaderProps) {
   return (
     <div className="xl:grid xl:grid-cols-[minmax(0,780px)_284px] xl:justify-center min-[1440px]:block">
       <div className="max-w-[780px] w-full mx-auto px-4 sm:px-6">
