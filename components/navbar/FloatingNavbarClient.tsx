@@ -762,7 +762,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
   );
 }
 
-function SearchBox({ onClose, techLatest = [], communityLatest = [] as any[] }: { onClose: () => void; techLatest?: any[]; communityLatest?: any[] }) {
+function SearchBox({ onClose, techLatest, communityLatest }: { onClose: () => void; techLatest?: any[]; communityLatest?: any[] }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [allPosts, setAllPosts] = useState<any[] | null>(null);
@@ -788,7 +788,9 @@ function SearchBox({ onClose, techLatest = [], communityLatest = [] as any[] }: 
   }, [router.basePath]);
 
   const searchIndex = useMemo(() => {
-    const posts = allPosts?.length ? allPosts : [...techLatest, ...communityLatest];
+    const posts = allPosts?.length
+      ? allPosts
+      : [...(techLatest ?? []), ...(communityLatest ?? [])];
     return new Fuse(posts, {
       keys: [
         "node.title",
