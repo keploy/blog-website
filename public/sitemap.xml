@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -63,7 +63,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/5-best-open-source-api-testing-tools-in-2025</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/5-Best-Open-Source-API-Testing-Tools-in-2025.webp</image:loc>
@@ -377,7 +377,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-automation-testing-pynt-keploy</loc>
-    <lastmod>2026-10-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2023/06/API-Automation-Testing-e1711026593111.webp</image:loc>
@@ -386,7 +386,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-design</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/05/api-design-hero.webp</image:loc>
@@ -422,7 +422,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-mocking-tools</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/api-mocking-tools-featured-1.webp</image:loc>
@@ -439,7 +439,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-regression-testing</loc>
-    <lastmod>2026-11-20</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/7ea59a82-c94d-4df7-bfb6-96ae76ea7ffd-1.webp</image:loc>
@@ -448,7 +448,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-security-testing-101</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/07/API-Security-Testing-101-scaled.webp</image:loc>
@@ -520,7 +520,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/automated-regression-testing</loc>
-    <lastmod>2026-12-09</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/Cover-Image-Automated-Regression-Testing.webp</image:loc>
@@ -547,7 +547,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/automation-framework-for-api-first-testing</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/11/How-to-Build-an-Automation-Framework-for-API-First-Testing.webp</image:loc>
@@ -779,7 +779,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/bruno-api-testing</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/09/bruno-api-testing-feature-3.webp</image:loc>
@@ -1053,7 +1053,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/contract-testing-tools</loc>
-    <lastmod>2026-11-13</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/07/12-Best-Contract-Testing-Tools-in-2026.webp</image:loc>
@@ -1198,14 +1198,6 @@
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/deployment-strategies-feature.webp</image:loc>
-    </image:image>
-  </url>
-  <url>
-    <loc>https://keploy.io/blog/community/developers-guide-to-smoke-testing-ensuring-basic-functionality</loc>
-    <lastmod>2026-09-09</lastmod>
-    <priority>0.70</priority>
-    <image:image>
-      <image:loc>https://wp.keploy.io/wp-content/uploads/2024/08/ChatGPT-Image-Jan-16-2026-07_05_35-PM.png</image:loc>
     </image:image>
   </url>
   <url>
@@ -1406,7 +1398,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/frustrations-of-api-testing</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2022/08/Frustrations-of-API-Testing-e1712046485653.webp</image:loc>
@@ -1834,7 +1826,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/how-to-upload-a-file-to-the-s3-aws-with-using-rest-api</loc>
-    <lastmod>2025-08-26</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/How-to-upload-a-file-to-the-S3-AWS-with-using-REST-API.webp</image:loc>
@@ -1977,7 +1969,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/introduction-to-rest-api-in-python</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/05/Introduction-to-REST-API-in-Python.webp</image:loc>
@@ -2377,7 +2369,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/no-code-api-testing-tools</loc>
-    <lastmod>2026-11-27</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/01/No-Code-API-Testing-Frameworks.png</image:loc>
@@ -2503,7 +2495,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/postman-alternative</loc>
-    <lastmod>2026-11-11</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/01/featured-postman-alternative1.webp</image:loc>
@@ -2700,7 +2692,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/regression-testing-tools</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/regression-testing-tools.webp</image:loc>
@@ -2745,7 +2737,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/rest-assured-alternatives-for-api-testing</loc>
-    <lastmod>2026-11-13</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/03/Screenshot-2025-03-22-101148.png</image:loc>
@@ -2852,7 +2844,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/self-healing-test-automation</loc>
-    <lastmod>2026-09-09</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/05/ChatGPT-Image-May-27-2026-05_14_26-PM.webp</image:loc>
@@ -2910,6 +2902,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/smoke-testing</loc>
+    <lastmod>2026-12-24</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/smoke-testing-cover.webp</image:loc>
+      <image:title>What is smoke testing guide by Keploy</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/smoke-testing-vs-regression-testing</loc>
     <lastmod>2026-11-26</lastmod>
     <priority>0.70</priority>
@@ -2920,7 +2921,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/soap-api-testing</loc>
-    <lastmod>2026-09-09</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/SOAP-API-Testing-Made-Simple.webp</image:loc>
@@ -2938,7 +2939,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/soapui-vs-postman</loc>
-    <lastmod>2026-04-03</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/12/SOAP-UI-vs-Postman-for-API-Testing-Which-Should-You-Use.webp</image:loc>
@@ -3286,7 +3287,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/test-case-generation-for-faster-api-testing</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/03/How-to-Automate-Test-Case-Generation-for-Faster-API-Testing-scaled-e1741956899445.webp</image:loc>
@@ -3608,7 +3609,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/top-api-documentation-tools-to-use-in-2025</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/07/Top-API-Documentation-Tools-to-Use-in-2025.webp</image:loc>
@@ -3707,7 +3708,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/types-of-software-testing</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/02/Types-of-Software-Testing-Explained-2026-Guide.webp</image:loc>
@@ -3850,7 +3851,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/understanding-the-components-of-apis-2</loc>
-    <lastmod>2026-06-05</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2022/06/Understanding-the-components-1-e1707137675544.webp</image:loc>
@@ -4273,11 +4274,11 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/what-is-contract-testing-a-knowledge-guide</loc>
-    <lastmod>2025-06-19</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <priority>0.70</priority>
     <image:image>
-      <image:loc>https://wp.keploy.io/wp-content/uploads/2024/10/Contract-testing-1.webp</image:loc>
-      <image:title>Contract testing</image:title>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/what-is-contract-testing.webp</image:loc>
+      <image:title>What is contract testing: a consumer expects a field that the provider has renamed, and the breaking change is caught</image:title>
     </image:image>
   </url>
   <url>
@@ -4314,6 +4315,15 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/07/Understanding-gRPC.webp</image:loc>
       <image:title>Understanding gRPC: A Complete Guide for Modern Developers</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/what-is-helm</loc>
+    <lastmod>2026-12-22</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/what-is-helm-hero.webp</image:loc>
+      <image:title>Helm chart being installed into a Kubernetes cluster as a release</image:title>
     </image:image>
   </url>
   <url>
