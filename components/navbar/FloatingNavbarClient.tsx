@@ -19,6 +19,18 @@ const sideBySideSvg = `${S3_ASSET_BASE}/images/sidebyside-transparent.svg`;
 const glassDropdown =
   "relative overflow-hidden backdrop-blur-[60px] bg-gray-200/95 bg-gradient-to-br from-white/85 via-gray-200/95 to-gray-300/90 border border-gray-200/70 shadow-[0_22px_54px_rgba(15,23,42,0.22)]";
 
+function ViewAllPostsLink({ category }: { category: "Technology" | "Community" }) {
+  return (
+    <Link
+      href={`/${category.toLowerCase()}`}
+      className="relative z-10 mb-2 inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2 text-sm font-medium text-neutral-900 hover:text-orange-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600"
+    >
+      View All {category} Posts
+      <ChevronRight aria-hidden="true" className="h-4 w-4" />
+    </Link>
+  );
+}
+
 // Reusable component for mobile category dropdown (Technology/Community)
 function MobileCategoryDropdown({
   categoryName,
@@ -248,6 +260,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
               <div className={`${glassDropdown} rounded-[22px] p-6 animate-in fade-in slide-in-from-top-2 duration-200 border border-gray-200/60`}>
                 <div className="pointer-events-none absolute -top-14 -left-12 h-40 w-40 rounded-full bg-gray-200/45 blur-3xl" />
                 <div className="pointer-events-none absolute -bottom-20 -right-16 h-48 w-48 rounded-full bg-gray-200/25 blur-3xl" />
+                <ViewAllPostsLink category="Technology" />
                 <div className="relative z-10 grid grid-cols-2 gap-4">
                   {(techState.length ? techState.slice(0, 4) : new Array(4).fill(null)).map((edge, i) => {
                     if (!edge) {
@@ -318,6 +331,7 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
               <div className={`${glassDropdown} rounded-[22px] p-6 animate-in fade-in slide-in-from-top-2 duration-200 border border-gray-200/60`}>
                 <div className="pointer-events-none absolute -top-14 -left-12 h-40 w-40 rounded-full bg-gray-200/45 blur-3xl" />
                 <div className="pointer-events-none absolute -bottom-20 -right-16 h-48 w-48 rounded-full bg-gray-200/25 blur-3xl" />
+                <ViewAllPostsLink category="Community" />
                 <div className="relative z-10 grid grid-cols-2 gap-4">
                   {(communityState.length ? communityState.slice(0, 4) : new Array(4).fill(null)).map((edge, i) => {
                     if (!edge) {
