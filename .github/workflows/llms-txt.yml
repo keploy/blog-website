@@ -1,0 +1,71 @@
+# Keeps public/llms.txt and public/llms-full.txt in step with WordPress.
+#
+# scripts/generate-llms-txt.mjs --check fails, listing what changed, when:
+#   - the "## Articles" index of public/llms.txt does not list exactly the
+#     posts published in WordPress now (new, deleted, retitled or moved
+#     posts), at their final URLs after the site's redirects; or
+#   - a post link in public/llms-full.txt is not a published post at that
+#     exact URL.
+#
+# Fix a failure locally and commit the result (no secrets needed):
+#   npm run generate:llms-txt
+#
+# Posts are published in WordPress, not through pull requests, so the index
+# can go stale with no change here. The daily run surfaces that on main; the
+# pull request run blocks merging until the file is regenerated.
+#
+# No path filter, so it can be a required status check (a required check
+# skipped by a path filter stays "expected" and blocks unrelated pull
+# requests). Add "llms.txt in sync" to the required status checks of the
+# main branch ruleset, next to "build" and "E2E Tests (chromium)".
+name: llms.txt
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llms-txt-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  llms-txt:
+    name: llms.txt in sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WORDPRESS_API_URL: ${{ vars.WORDPRESS_API_URL || 'https://wp.keploy.io/graphql' }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # The script uses only Node built-ins (and next.config.js, which needs
+      # no packages), so there is no npm install.
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Validate llms.txt and llms-full.txt against WordPress
+        run: |
+          set -o pipefail
+          if ! node scripts/generate-llms-txt.mjs --check 2>&1 | tee llms-check.log; then
+            {
+              echo "## llms.txt is out of date"
+              echo
+              echo "Run \`npm run generate:llms-txt\` and commit \`public/llms.txt\` (and fix any \`public/llms-full.txt\` link listed below)."
+              echo
+              echo '```diff'
+              head -c 60000 llms-check.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=llms.txt out of date::Run npm run generate:llms-txt and commit public/llms.txt"
+            exit 1
+          fi
+          echo "llms.txt lists every published article and llms-full.txt links resolve." >> "$GITHUB_STEP_SUMMARY"
