@@ -7,8 +7,8 @@ if (!URL.canParse(process.env.WORDPRESS_API_URL)) {
 
 const { blogRedirects } = require('./config/blog-redirects')
 
-// Fail-closed region switch validation: unset or "" fails closed to "EEA_UK_CH"
-// at runtime; any other non-empty value besides "EEA_UK_CH" or "NONE" is a
+// Region switch validation: unset or "" defaults to "NONE" (global default-on);
+// explicit "EEA_UK_CH" enables regional opt-in; any other non-empty value is a
 // misconfiguration and must fail the build.
 const cookieOptInRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS
 if (
