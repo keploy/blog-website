@@ -4,8 +4,8 @@ import { getAllPostsForCommunity, getAllPostsForTechnology } from "../../lib/api
 export default async function handler(_req: NextApiRequest, res: NextApiResponse) {
   try {
     const [community, technology] = await Promise.all([
-      getAllPostsForCommunity(false),
-      getAllPostsForTechnology(false),
+      getAllPostsForCommunity(false, null, true),
+      getAllPostsForTechnology(false, null, true),
     ]);
 
     const results = [

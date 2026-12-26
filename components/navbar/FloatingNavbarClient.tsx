@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import Fuse from "fuse.js";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/router";
@@ -761,12 +762,9 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
   );
 }
 
-function SearchBox({ onClose, techLatest = [], communityLatest = [] as any[] }: { onClose: () => void; techLatest?: any[]; communityLatest?: any[] }) {
+function SearchBox({ onClose, techLatest, communityLatest }: { onClose: () => void; techLatest?: any[]; communityLatest?: any[] }) {
   const router = useRouter();
   const [q, setQ] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [results, setResults] = useState<any[]>([]);
   const [allPosts, setAllPosts] = useState<any[] | null>(null);
 
   useEffect(() => {
@@ -787,27 +785,30 @@ function SearchBox({ onClose, techLatest = [], communityLatest = [] as any[] }: 
       }
     })();
     return () => { mounted = false; };
-  }, []);
+  }, [router.basePath]);
 
-  useEffect(() => {
-    const term = q.trim().toLowerCase();
-    if (term.length < 2) {
-      setResults([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    const pool = Array.isArray(allPosts) && allPosts.length
+  const searchIndex = useMemo(() => {
+    const posts = allPosts?.length
       ? allPosts
-      : [...(techLatest || []), ...(communityLatest || [])];
-    setLoading(false);
-    setError(null);
-    const filtered = pool.filter(({ node }) =>
-      (node?.title || "").toLowerCase().includes(term) ||
-      (node?.excerpt || "").toLowerCase().includes(term)
-    );
-    setResults(filtered.slice(0, 20));
-  }, [q, allPosts]);
+      : [...(techLatest ?? []), ...(communityLatest ?? [])];
+    return new Fuse(posts, {
+      keys: [
+        "node.title",
+        "node.excerpt",
+        "node.author.node.name",
+        "node.ppmaAuthorName",
+        "node.categories.edges.node.name",
+        "node.tags.edges.node.name",
+      ],
+      threshold: 0.3,
+      ignoreLocation: true,
+    });
+  }, [allPosts, techLatest, communityLatest]);
+
+  const term = q.trim();
+  const results = term.length < 2
+    ? []
+    : searchIndex.search(term, { limit: 20 }).map(({ item }) => item);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -849,10 +850,7 @@ function SearchBox({ onClose, techLatest = [], communityLatest = [] as any[] }: 
         {q.trim().length < 2 && (
           <div className="text-xs text-neutral-500 px-1" />
         )}
-        {!!error && (
-          <div className="text-sm text-red-600 px-1">{error}</div>
-        )}
-        {!error && results?.length > 0 && (
+        {results.length > 0 && (
           <ul className="space-y-2">
             {results.map(({ node }) => (
               <li key={node.slug}>
@@ -872,7 +870,7 @@ function SearchBox({ onClose, techLatest = [], communityLatest = [] as any[] }: 
             ))}
           </ul>
         )}
-        {!error && q.trim().length >= 2 && results?.length === 0 && (
+        {term.length >= 2 && results.length === 0 && (
           <div className="text-sm text-neutral-600 px-1">No results found.</div>
         )}
       </div>
