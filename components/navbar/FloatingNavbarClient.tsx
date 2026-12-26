@@ -94,6 +94,10 @@ function MobileCategoryDropdown({
   );
 }
 
+function isTouchOnly() {
+  return window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+}
+
 export default function FloatingNavbarClient({ techLatest = [], communityLatest = [] as any[], isScrolled = false }: { techLatest?: any[]; communityLatest?: any[]; isScrolled?: boolean }) {
   const router = useRouter();
   const [showTechDropdown, setShowTechDropdown] = useState(false);
@@ -222,11 +226,18 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
         <div className="relative">
           <div
             className="inline-block"
-            onMouseEnter={() => { setShowTechDropdown(true); setHoveredNav('tech'); }}
+            onMouseEnter={() => { if (isTouchOnly()) return; setShowTechDropdown(true); setHoveredNav('tech'); }}
             onMouseLeave={() => { setShowTechDropdown(false); setHoveredNav(null); setLinkHoverTech(false); }}
           >
             <Link
               href="/technology"
+              aria-expanded={showTechDropdown}
+              onClick={(event) => {
+                if (!isTouchOnly()) return;
+                event.preventDefault();
+                setShowCommunityDropdown(false);
+                setShowTechDropdown(open => !open);
+              }}
               onMouseEnter={() => { setHoveredNav('tech'); setLinkHoverTech(true); }}
               onMouseLeave={() => { setLinkHoverTech(false); setHoveredNav(null); }}
               className={`${(showTechDropdown || showCommunityDropdown || resourcesOpen) && !showTechDropdown ? 'text-black/50' : 'text-foreground'} transition-colors text-[13px] lg:text-[15px] font-medium py-2 px-0.5 lg:px-1 inline-flex items-center gap-0.5 lg:gap-1.5 align-middle whitespace-nowrap ${linkHoverTech ? 'underline underline-offset-2 decoration-1 decoration-neutral-400' : ''}`}
@@ -292,11 +303,18 @@ export default function FloatingNavbarClient({ techLatest = [], communityLatest 
         <div className="relative">
           <div
             className="inline-block"
-            onMouseEnter={() => { setShowCommunityDropdown(true); setHoveredNav('community'); }}
+            onMouseEnter={() => { if (isTouchOnly()) return; setShowCommunityDropdown(true); setHoveredNav('community'); }}
             onMouseLeave={() => { setShowCommunityDropdown(false); setHoveredNav(null); setLinkHoverCommunity(false); }}
           >
             <Link
               href="/community"
+              aria-expanded={showCommunityDropdown}
+              onClick={(event) => {
+                if (!isTouchOnly()) return;
+                event.preventDefault();
+                setShowTechDropdown(false);
+                setShowCommunityDropdown(open => !open);
+              }}
               onMouseEnter={() => { setHoveredNav('community'); setLinkHoverCommunity(true); }}
               onMouseLeave={() => { setLinkHoverCommunity(false); setHoveredNav(null); }}
               className={`${(showTechDropdown || showCommunityDropdown || resourcesOpen) && !showCommunityDropdown ? 'text-black/50' : 'text-foreground'} transition-colors text-[13px] lg:text-[15px] font-medium py-2 px-0.5 lg:px-1 inline-flex items-center gap-0.5 lg:gap-1.5 align-middle whitespace-nowrap ${linkHoverCommunity ? 'underline underline-offset-2 decoration-1 decoration-neutral-400' : ''}`}
