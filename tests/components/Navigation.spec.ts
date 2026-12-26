@@ -28,6 +28,18 @@ test.describe('Navigation Component', () => {
     await expect(communityLink).toBeVisible();
   });
 
+  for (const category of ['Technology', 'Community']) {
+    test(`should open all ${category} posts from the dropdown`, async ({ page, baseURL }) => {
+      test.skip((page.viewportSize()?.width ?? 0) < 768, 'Desktop dropdowns only');
+      const nav = page.getByRole('navigation').first();
+      await nav.getByRole('link', { name: category, exact: true }).hover();
+      const viewAll = nav.getByRole('link', { name: `View All ${category} Posts`, exact: true });
+      await expect(viewAll).toBeVisible();
+      await viewAll.click();
+      await expect(page).toHaveURL(`${baseURL}/${category.toLowerCase()}`);
+    });
+  }
+
   test('should display search button on desktop', async ({ page }) => {
     const viewportSize = page.viewportSize();
     test.skip(viewportSize !== null && viewportSize.width < 768, 'Desktop only test');
