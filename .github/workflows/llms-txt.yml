@@ -10,8 +10,9 @@
 #   - lists post links in the hand-written public/llms-full.txt that WordPress
 #     no longer publishes at that URL;
 #   - confirms the live route answers and lists every published article.
-# A failure opens (or comments on) one "llms.txt check failing" issue, so it
-# is seen even though no one is watching scheduled runs.
+# Issues are turned off on this repo, so the failed scheduled run is the
+# alert: GitHub emails whoever last changed the cron schedule, and the run
+# shows an error annotation and the check's output in its summary.
 name: llms.txt
 
 on:
@@ -21,7 +22,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: llms-txt
@@ -50,27 +50,17 @@ jobs:
       - name: Check llms-full.txt links and the live llms.txt
         run: |
           set -o pipefail
-          npm run --silent check:llms-txt -- --live 2>&1 | tee llms-check.log
-
-      - name: Report the failure in an issue
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
+          if npm run --silent check:llms-txt -- --live 2>&1 | tee llms-check.log; then
+            exit 0
+          fi
           {
-            echo "The scheduled llms.txt check failed: $RUN_URL"
+            echo "## llms.txt check failed"
             echo
             echo '```'
-            head -c 60000 llms-check.log 2>/dev/null || echo "(no log)"
+            head -c 60000 llms-check.log
             echo '```'
             echo
             echo "Fix stale links in \`public/llms-full.txt\` by hand; a live route failure means \`pages/api/llms-txt.ts\` or WordPress is down."
-          } > body.md
-          title="llms.txt check failing"
-          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
-          if [ -n "$number" ]; then
-            gh issue comment "$number" --body-file body.md
-          else
-            gh issue create --title "$title" --body-file body.md
-          fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=llms.txt check failed::See the run summary. Stale links in public/llms-full.txt need a hand fix; a live route failure means pages/api/llms-txt.ts or WordPress is down."
+          exit 1

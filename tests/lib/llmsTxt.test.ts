@@ -15,13 +15,17 @@ import {
   LLMS_ARTICLES_URL,
   buildIndex,
   buildRedirectMap,
+  clearLlmsIndexCache,
   fetchAllPosts,
+  fillMissingExcerpts,
+  getLlmsIndex,
   findStalePostLinks,
   formatArticlesTxt,
   formatLlmsTxt,
   type WpPost,
 } from "../../lib/llms-txt";
 import { LLMS_PREFACE } from "../../lib/llms-preface";
+import { createLlmsTxtHandler } from "../../pages/api/llms-txt";
 
 const post = (slug: string, category: string, date: string, title = slug, extra: Partial<WpPost> = {}): WpPost => ({
   slug,
@@ -82,6 +86,17 @@ test("when redirects fold two posts into one URL, the post living there keeps it
   assert.equal(list[0].title, "Deployment Strategies");
 });
 
+test("builds the same redirect map as the sitemap generator", async () => {
+  // scripts/generate-sitemap.mjs loadRedirectMap is the other copy of these
+  // rules; importing it (and next.config.js) needs WORDPRESS_API_URL.
+  process.env.WORDPRESS_API_URL ||= "https://wp.keploy.io/graphql";
+  const { loadRedirectMap } = await import("../../scripts/generate-sitemap.mjs");
+  const sitemapMap: Map<string, string> = await loadRedirectMap();
+  const ours = buildRedirectMap();
+  assert.ok(ours.size > 0);
+  assert.deepEqual(Array.from(ours.entries()), Array.from(sitemapMap.entries()));
+});
+
 test("skips conditional, parameterised and off-site redirects", () => {
   const map = buildRedirectMap(
     [
@@ -138,10 +153,11 @@ test("the route is wired: rewrites point at the API and no static file shadows t
 // ---- fetchAllPosts ------------------------------------------------------
 
 type Reply = { status?: number; body?: unknown };
-function fakeFetch(replies: Reply[]) {
-  const calls: unknown[] = [];
+function fakeFetch(replies: Reply[], delayMs = 0) {
+  const calls: any[] = [];
   const impl = (async (_url: string, init: any) => {
     calls.push(JSON.parse(init.body).variables);
+    if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     const r = replies[Math.min(calls.length - 1, replies.length - 1)];
     return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200 });
   }) as unknown as typeof fetch;
@@ -183,6 +199,119 @@ test("retries 5xx but not 4xx or GraphQL errors", async () => {
 test("refuses an empty blog", async () => {
   const { impl } = fakeFetch([{ body: page([], null) }]);
   await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0 }), /0 posts/);
+});
+
+test("stops at the deadline: no page starts after it", async () => {
+  // Every page is 40ms and says another follows; the budget is 100ms.
+  let n = 0;
+  const impl = (async (_url: string, init: any) => {
+    n++;
+    await new Promise((r) => setTimeout(r, 40));
+    return new Response(JSON.stringify(page([post(`p${n}`, "technology", "2026-01-01")], `c${n}`)));
+  }) as unknown as typeof fetch;
+  const started = Date.now();
+  await assert.rejects(
+    fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0, deadlineMs: 100 }),
+    /did not finish within the 100ms deadline/,
+  );
+  assert.ok(n <= 3, `started ${n} pages`);
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("cuts a hanging request off at the time left before the deadline", async () => {
+  const impl = ((_url: string, init: any) =>
+    new Promise((_, reject) => {
+      init.signal.addEventListener("abort", () =>
+        reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+      );
+    })) as unknown as typeof fetch;
+  const started = Date.now();
+  await assert.rejects(
+    fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0, deadlineMs: 80 }),
+    /deadline \(last error: WPGraphQL timed out after \d+ms\)/,
+  );
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("fetches excerpts only for posts with no SEO description", async () => {
+  const posts = [
+    post("has-meta", "technology", "2026-01-01", "Has Meta", { excerpt: null, seo: { metaDesc: "Meta" } }),
+    post("no-meta", "technology", "2026-01-02", "No Meta", { excerpt: null }),
+  ];
+  const { impl, calls } = fakeFetch([
+    { body: { data: { posts: { nodes: [{ slug: "no-meta", excerpt: "<p>The excerpt</p>" }] } } } },
+  ]);
+  await fillMissingExcerpts(posts, "http://wp", { fetchImpl: impl, retryDelayMs: 0 });
+  assert.deepEqual(calls, [{ names: ["no-meta"] }]);
+  assert.equal(posts[1].excerpt, "<p>The excerpt</p>");
+  assert.equal(posts[0].excerpt, null);
+
+  const none = fakeFetch([]);
+  await fillMissingExcerpts([posts[0]], "http://wp", { fetchImpl: none.impl });
+  assert.equal(none.calls.length, 0);
+});
+
+// ---- In-memory index and the route ---------------------------------------
+
+const onePage = () => fakeFetch([{ body: page([post("a", "technology", "2026-01-01", "A", { seo: { metaDesc: "M" } })], null) }], 20);
+
+test("both files share one in-flight WordPress fetch, reused until the TTL", async () => {
+  clearLlmsIndexCache();
+  const { impl, calls } = onePage();
+  const opts = { endpoint: "http://wp", fetchImpl: impl, retryDelayMs: 0 };
+  const [a, b] = await Promise.all([getLlmsIndex(opts), getLlmsIndex(opts)]);
+  assert.equal(a, b);
+  await getLlmsIndex(opts);
+  assert.equal(calls.length, 1);
+  await getLlmsIndex({ ...opts, ttlMs: 0 });
+  assert.equal(calls.length, 2);
+  clearLlmsIndexCache();
+});
+
+test("a failed build is not cached", async () => {
+  clearLlmsIndexCache();
+  const failing = fakeFetch([{ status: 403 }]);
+  await assert.rejects(getLlmsIndex({ endpoint: "http://wp", fetchImpl: failing.impl }), /HTTP 403/);
+  const { impl, calls } = onePage();
+  const index = await getLlmsIndex({ endpoint: "http://wp", fetchImpl: impl });
+  assert.equal(calls.length, 1);
+  assert.equal(index.get("technology")!.length, 1);
+  clearLlmsIndexCache();
+});
+
+function fakeRes() {
+  const res: any = { headers: {} as Record<string, string>, statusCode: 0, body: "" };
+  res.setHeader = (k: string, v: string) => ((res.headers[k.toLowerCase()] = v), res);
+  res.status = (code: number) => ((res.statusCode = code), res);
+  res.send = (body: string) => ((res.body = body), res);
+  return res;
+}
+
+test("the route answers 503, no-store, text/plain when WordPress fails", async () => {
+  const failing = fakeFetch([{ status: 502 }]);
+  const handler = createLlmsTxtHandler(() =>
+    getLlmsIndex({ endpoint: "http://wp", fetchImpl: failing.impl, retryDelayMs: 0, ttlMs: 0 }),
+  );
+  const res = fakeRes();
+  await handler({ query: {} } as any, res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.headers["cache-control"], "no-store");
+  assert.match(res.headers["content-type"], /^text\/plain/);
+  assert.match(res.body, /temporarily unavailable: WPGraphQL returned HTTP 502/);
+  clearLlmsIndexCache();
+});
+
+test("the route serves llms-articles.txt with the edge cache header", async () => {
+  const { impl } = onePage();
+  const handler = createLlmsTxtHandler(() =>
+    getLlmsIndex({ endpoint: "http://wp", fetchImpl: impl, ttlMs: 0 }),
+  );
+  const res = fakeRes();
+  await handler({ query: { file: "articles", monitor: "x" } } as any, res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.headers["cache-control"], /s-maxage=3600/);
+  assert.ok(res.body.startsWith("# Keploy Blog: every article"));
+  clearLlmsIndexCache();
 });
 
 // ---- llms-full.txt links ------------------------------------------------

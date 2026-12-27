@@ -11,23 +11,30 @@
 // public/llms-full.txt is hand-written, so a post deleted, unpublished or
 // moved in WordPress leaves a stale link there; this lists each one with its
 // fix. --live confirms the deployed route answers and lists every published
-// article (the edge may lag WordPress by its one-hour cache).
+// article. It adds a unique query string so the request misses the edge cache
+// and runs the real function (the function's in-memory copy may still be up
+// to 10 minutes old).
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   LLMS_ARTICLES_URL,
   LLMS_TXT_URL,
+  WORDPRESS_API_URL,
   buildIndex,
   fetchAllPosts,
   findStalePostLinks,
 } from "../lib/llms-txt";
 import { LLMS_PREFACE } from "../lib/llms-preface";
 
-const endpoint = process.env.WORDPRESS_API_URL || "https://wp.keploy.io/graphql";
 const live = process.argv.includes("--live");
-/** Posts published within the edge cache window may not be live yet. */
+/**
+ * Posts this new may not be listed yet: the function keeps its index for 10
+ * minutes, and WordPress dates are in the site's time zone, not UTC.
+ */
 const CACHE_GRACE_MS = 2 * 60 * 60 * 1000;
+/** A query string no one else uses, so the edge cannot answer from cache. */
+const MONITOR_QUERY = `?monitor=${process.env.GITHUB_RUN_ID ?? "local"}-${Date.now()}`;
 
 async function fetchText(url: string): Promise<string> {
   const res = await fetch(url, { headers: { "User-Agent": "keploy-blog-llms-check" } });
@@ -36,7 +43,8 @@ async function fetchText(url: string): Promise<string> {
 }
 
 async function main() {
-  const posts = await fetchAllPosts(endpoint);
+  // No time limit to meet here, unlike the route.
+  const posts = await fetchAllPosts(WORDPRESS_API_URL, { deadlineMs: 120000 });
   const byCategory = buildIndex(posts);
   const articles = Array.from(byCategory.values()).flat();
   const problems: string[] = [];
@@ -48,8 +56,8 @@ async function main() {
 
   if (live) {
     const [llmsTxt, articlesTxt] = await Promise.all([
-      fetchText(LLMS_TXT_URL),
-      fetchText(LLMS_ARTICLES_URL),
+      fetchText(LLMS_TXT_URL + MONITOR_QUERY),
+      fetchText(LLMS_ARTICLES_URL + MONITOR_QUERY),
     ]);
     const firstLine = LLMS_PREFACE.trim().split("\n")[0];
     if (!llmsTxt.startsWith(firstLine)) {

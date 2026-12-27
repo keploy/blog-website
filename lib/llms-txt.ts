@@ -1,5 +1,6 @@
 // Builds https://keploy.io/blog/llms.txt and /blog/llms-articles.txt from the
-// posts in WordPress, on request (pages/api/llms-txt.ts, cached at the edge).
+// posts in WordPress, on request (pages/api/llms-txt.ts), cached at the edge
+// and in memory per function instance (getLlmsIndex).
 //
 // Post content lives in WordPress, not in this repository, so these files are
 // never committed: a committed copy goes stale the moment a post is published
@@ -24,11 +25,30 @@ export const LLMS_ARTICLES_URL = `${SITE_URL}${BASE_PATH}/llms-articles.txt`;
 /** Articles per category listed in llms.txt itself; the rest are in llms-articles.txt. */
 export const LATEST_PER_CATEGORY = 25;
 
+/**
+ * The WPGraphQL endpoint, for the route and scripts/check-llms-txt.ts alike.
+ * next.config.js requires WORDPRESS_API_URL; the public endpoint is only a
+ * fallback for running the script locally.
+ */
+export const WORDPRESS_API_URL =
+  process.env.WORDPRESS_API_URL ||
+  process.env.NEXT_PUBLIC_WORDPRESS_API_URL ||
+  "https://wp.keploy.io/graphql";
+
 const PAGE_SIZE = 100;
 /** WordPress has about 600 posts; 50 pages of 100 is a loop, not a blog. */
 const MAX_PAGES = 50;
 const FETCH_TIMEOUT_MS = 15000;
 const FETCH_ATTEMPTS = 3;
+/**
+ * Total time for one build. Pages follow a cursor, so they are sequential
+ * (about 6 pages at 2s each today); no page or retry starts after this, and
+ * each request is cut off at what is left. Below the route's maxDuration (60s)
+ * so it can still answer 503.
+ */
+export const DEFAULT_DEADLINE_MS = 45000;
+/** How long one built index is reused in memory, per function instance. */
+export const INDEX_TTL_MS = 10 * 60 * 1000;
 const MAX_DESCRIPTION = 200;
 
 export const CATEGORIES = [
@@ -65,11 +85,21 @@ export const POSTS_QUERY = `
         title
         slug
         date
-        excerpt
         seo { metaDesc }
         categories { nodes { slug } }
       }
       pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+// `excerpt` is only the fallback for a post with no SEO description (none
+// today), and asking for it on every post costs WordPress about 4s a build,
+// so it is fetched for just those posts (fillMissingExcerpts).
+export const EXCERPTS_QUERY = `
+  query LlmsTxtExcerpts($names: [String]) {
+    posts(first: ${PAGE_SIZE}, where: { status: PUBLISH, nameIn: $names }) {
+      nodes { slug excerpt }
     }
   }
 `;
@@ -82,29 +112,55 @@ type PostsPage = {
   pageInfo?: { hasNextPage?: boolean | null; endCursor?: string | null } | null;
 };
 
-async function fetchPostsPage(
+export type FetchOptions = {
+  fetchImpl?: typeof fetch;
+  retryDelayMs?: number;
+  /** Total time budget in ms (default DEFAULT_DEADLINE_MS). */
+  deadlineMs?: number;
+};
+
+type Budget = { fetchImpl: typeof fetch; retryDelayMs: number; deadlineMs: number; deadlineAt: number };
+
+function budgetFrom({
+  fetchImpl = fetch,
+  retryDelayMs = 1000,
+  deadlineMs = DEFAULT_DEADLINE_MS,
+}: FetchOptions): Budget {
+  return { fetchImpl, retryDelayMs, deadlineMs, deadlineAt: Date.now() + deadlineMs };
+}
+
+function deadlineError(budget: Budget, lastError?: unknown): Error {
+  const last = lastError instanceof Error ? ` (last error: ${lastError.message})` : "";
+  return new Error(`WPGraphQL did not finish within the ${budget.deadlineMs}ms deadline${last}`);
+}
+
+/** One GraphQL request with retries, inside the build's deadline. */
+async function queryWordPress(
   endpoint: string,
-  after: string | null,
-  fetchImpl: typeof fetch,
-  retryDelayMs: number,
-): Promise<PostsPage> {
+  query: string,
+  variables: Record<string, unknown>,
+  budget: Budget,
+): Promise<any> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
+    const remaining = budget.deadlineAt - Date.now();
+    if (remaining <= 0) throw deadlineError(budget, lastError);
+    const timeoutMs = Math.min(FETCH_TIMEOUT_MS, remaining);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       let res: Response;
       try {
-        res = await fetchImpl(endpoint, {
+        res = await budget.fetchImpl(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: POSTS_QUERY, variables: { after } }),
+          body: JSON.stringify({ query, variables }),
           signal: controller.signal,
         });
       } catch (error: any) {
         throw new RetryableError(
           error?.name === "AbortError"
-            ? `WPGraphQL timed out after ${FETCH_TIMEOUT_MS}ms`
+            ? `WPGraphQL timed out after ${timeoutMs}ms`
             : `WPGraphQL request failed: ${error?.message ?? error}`,
         );
       }
@@ -119,12 +175,15 @@ async function fetchPostsPage(
         );
       }
       if (!json.data?.posts) throw new Error("WPGraphQL returned no posts field");
-      return json.data.posts;
+      return json.data;
     } catch (error) {
       if (!(error instanceof RetryableError)) throw error;
       lastError = error;
       if (attempt < FETCH_ATTEMPTS) {
-        await new Promise((r) => setTimeout(r, retryDelayMs * attempt));
+        const delay = budget.retryDelayMs * attempt;
+        // A retry that could not start before the deadline is no retry.
+        if (Date.now() + delay >= budget.deadlineAt) throw deadlineError(budget, lastError);
+        await new Promise((r) => setTimeout(r, delay));
       }
     } finally {
       clearTimeout(timer);
@@ -133,11 +192,7 @@ async function fetchPostsPage(
   throw lastError;
 }
 
-/** Every published post, following WPGraphQL's cursor to the last page. */
-export async function fetchAllPosts(
-  endpoint: string,
-  { fetchImpl = fetch, retryDelayMs = 1000 }: { fetchImpl?: typeof fetch; retryDelayMs?: number } = {},
-): Promise<WpPost[]> {
+async function fetchAllPostsWithin(endpoint: string, budget: Budget): Promise<WpPost[]> {
   const posts: WpPost[] = [];
   const cursors = new Set<string>();
   let after: string | null = null;
@@ -145,7 +200,7 @@ export async function fetchAllPosts(
     if (page > MAX_PAGES) {
       throw new Error(`WPGraphQL sent more than ${MAX_PAGES} pages of posts`);
     }
-    const result = await fetchPostsPage(endpoint, after, fetchImpl, retryDelayMs);
+    const result: PostsPage = (await queryWordPress(endpoint, POSTS_QUERY, { after }, budget)).posts;
     posts.push(...(result.nodes ?? []).filter((p): p is WpPost => Boolean(p)));
     if (!result.pageInfo?.hasNextPage) break;
     const next = result.pageInfo.endCursor;
@@ -156,6 +211,46 @@ export async function fetchAllPosts(
   }
   if (posts.length === 0) throw new Error("WPGraphQL returned 0 posts");
   return posts;
+}
+
+/**
+ * Every published post, following WPGraphQL's cursor to the last page, within
+ * a total deadline. Posts come without `excerpt`: see fillMissingExcerpts.
+ */
+export function fetchAllPosts(endpoint: string, options: FetchOptions = {}): Promise<WpPost[]> {
+  return fetchAllPostsWithin(endpoint, budgetFrom(options));
+}
+
+async function fillMissingExcerptsWithin(
+  posts: WpPost[],
+  endpoint: string,
+  budget: Budget,
+): Promise<WpPost[]> {
+  const missing = posts.filter((p) => p.slug && !clean(p.seo?.metaDesc));
+  for (let i = 0; i < missing.length; i += PAGE_SIZE) {
+    const batch = missing.slice(i, i + PAGE_SIZE);
+    const data = await queryWordPress(
+      endpoint,
+      EXCERPTS_QUERY,
+      { names: batch.map((p) => p.slug) },
+      budget,
+    );
+    const bySlug = new Map<string, string>();
+    for (const n of data.posts.nodes ?? []) {
+      if (n?.slug) bySlug.set(n.slug, n.excerpt ?? "");
+    }
+    for (const p of batch) p.excerpt = bySlug.get(p.slug!) ?? p.excerpt;
+  }
+  return posts;
+}
+
+/** Adds `excerpt` to the posts that have no SEO description (the fallback). */
+export function fillMissingExcerpts(
+  posts: WpPost[],
+  endpoint: string,
+  options: FetchOptions = {},
+): Promise<WpPost[]> {
+  return fillMissingExcerptsWithin(posts, endpoint, budgetFrom(options));
 }
 
 // ---- Redirects ----------------------------------------------------------
@@ -315,6 +410,50 @@ export function buildIndex(
   return byCategory;
 }
 
+export type LlmsIndex = Map<CategorySlug, Article[]>;
+
+/** Every published post from WordPress, as an index, inside one deadline. */
+export async function loadLlmsIndex(
+  endpoint: string = WORDPRESS_API_URL,
+  options: FetchOptions = {},
+): Promise<LlmsIndex> {
+  const budget = budgetFrom(options);
+  const posts = await fetchAllPostsWithin(endpoint, budget);
+  await fillMissingExcerptsWithin(posts, endpoint, budget);
+  return buildIndex(posts);
+}
+
+// One index per function instance, reused for INDEX_TTL_MS. Concurrent
+// requests (llms.txt and llms-articles.txt included) share one in-flight
+// WordPress fetch. A failure is not kept, so the next request tries again.
+let cachedIndex: { promise: Promise<LlmsIndex>; at: number } | null = null;
+
+export function getLlmsIndex({
+  endpoint = WORDPRESS_API_URL,
+  ttlMs = INDEX_TTL_MS,
+  ...options
+}: FetchOptions & { endpoint?: string; ttlMs?: number } = {}): Promise<LlmsIndex> {
+  if (cachedIndex && Date.now() - cachedIndex.at < ttlMs) return cachedIndex.promise;
+  const entry = { at: Date.now(), promise: null as unknown as Promise<LlmsIndex> };
+  entry.promise = loadLlmsIndex(endpoint, options).then(
+    (index) => {
+      entry.at = Date.now(); // fresh from when WordPress answered
+      return index;
+    },
+    (error) => {
+      if (cachedIndex === entry) cachedIndex = null;
+      throw error;
+    },
+  );
+  cachedIndex = entry;
+  return entry.promise;
+}
+
+/** For tests: forget the cached index. */
+export function clearLlmsIndexCache(): void {
+  cachedIndex = null;
+}
+
 const articleLine = (a: Article) =>
   `- [${linkText(a.title)}](${a.url})${a.description ? `: ${a.description}` : ""}`;
 
@@ -322,7 +461,7 @@ const total = (byCategory: Map<CategorySlug, Article[]>) =>
   Array.from(byCategory.values()).reduce((n, l) => n + l.length, 0);
 
 /** /blog/llms.txt: the preface, the newest articles, and where the rest are. */
-export function formatLlmsTxt(byCategory: Map<CategorySlug, Article[]>): string {
+export function formatLlmsTxt(byCategory: LlmsIndex): string {
   const out = [
     LLMS_PREFACE.trim(),
     "",
@@ -345,7 +484,7 @@ export function formatLlmsTxt(byCategory: Map<CategorySlug, Article[]>): string 
 }
 
 /** /blog/llms-articles.txt: every published article. */
-export function formatArticlesTxt(byCategory: Map<CategorySlug, Article[]>): string {
+export function formatArticlesTxt(byCategory: LlmsIndex): string {
   const out = [
     "# Keploy Blog: every article",
     "",

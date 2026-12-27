@@ -32,6 +32,12 @@ test.describe('llms.txt', () => {
         expect(text).toContain('(https://keploy.io/blog/technology/llms-tech-older)');
     });
 
+    test('a query string (the monitor\'s edge cache bypass) still serves the right file', async ({ request, baseURL }) => {
+        const response = await request.get(`${baseURL!}/llms-articles.txt?monitor=e2e`);
+        expect(response.status()).toBe(200);
+        expect((await response.text()).startsWith('# Keploy Blog: every article')).toBe(true);
+    });
+
     test('llms-full.txt is still served as a static file', async ({ request, baseURL }) => {
         const response = await request.get(`${baseURL!}/llms-full.txt`);
         expect(response.status()).toBe(200);
