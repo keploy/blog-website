@@ -1,71 +1,76 @@
-# Keeps public/llms.txt and public/llms-full.txt in step with WordPress.
+# Daily check of the blog's llms files against WordPress and the live site.
 #
-# scripts/generate-llms-txt.mjs --check fails, listing what changed, when:
-#   - the "## Articles" index of public/llms.txt does not list exactly the
-#     posts published in WordPress now (new, deleted, retitled or moved
-#     posts), at their final URLs after the site's redirects; or
-#   - a post link in public/llms-full.txt is not a published post at that
-#     exact URL.
+# /blog/llms.txt and /blog/llms-articles.txt are built from WordPress on
+# request (pages/api/llms-txt.ts), so they cannot go stale and no pull
+# request has to regenerate them. Pull requests are guarded by the unit tests
+# (tests/lib/llmsTxt.test.ts) and the e2e test (tests/e2e/LlmsTxt.spec.ts),
+# which run in the required "E2E Tests (chromium)" check.
 #
-# Fix a failure locally and commit the result (no secrets needed):
-#   npm run generate:llms-txt
-#
-# Posts are published in WordPress, not through pull requests, so the index
-# can go stale with no change here. The daily run surfaces that on main; the
-# pull request run blocks merging until the file is regenerated.
-#
-# No path filter, so it can be a required status check (a required check
-# skipped by a path filter stays "expected" and blocks unrelated pull
-# requests). Add "llms.txt in sync" to the required status checks of the
-# main branch ruleset, next to "build" and "E2E Tests (chromium)".
+# This job covers what a pull request cannot change: scripts/check-llms-txt.ts
+#   - lists post links in the hand-written public/llms-full.txt that WordPress
+#     no longer publishes at that URL;
+#   - confirms the live route answers and lists every published article.
+# A failure opens (or comments on) one "llms.txt check failing" issue, so it
+# is seen even though no one is watching scheduled runs.
 name: llms.txt
 
 on:
-  pull_request:
-    branches: [main]
   schedule:
     - cron: "30 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
-  group: llms-txt-${{ github.event.pull_request.number || github.ref }}
+  group: llms-txt
   cancel-in-progress: true
 
 jobs:
   llms-txt:
-    name: llms.txt in sync
+    name: llms.txt check
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       WORDPRESS_API_URL: ${{ vars.WORDPRESS_API_URL || 'https://wp.keploy.io/graphql' }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
 
-      # The script uses only Node built-ins (and next.config.js, which needs
-      # no packages), so there is no npm install.
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
 
-      - name: Validate llms.txt and llms-full.txt against WordPress
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check llms-full.txt links and the live llms.txt
         run: |
           set -o pipefail
-          if ! node scripts/generate-llms-txt.mjs --check 2>&1 | tee llms-check.log; then
-            {
-              echo "## llms.txt is out of date"
-              echo
-              echo "Run \`npm run generate:llms-txt\` and commit \`public/llms.txt\` (and fix any \`public/llms-full.txt\` link listed below)."
-              echo
-              echo '```diff'
-              head -c 60000 llms-check.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=llms.txt out of date::Run npm run generate:llms-txt and commit public/llms.txt"
-            exit 1
+          npm run --silent check:llms-txt -- --live 2>&1 | tee llms-check.log
+
+      - name: Report the failure in an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "The scheduled llms.txt check failed: $RUN_URL"
+            echo
+            echo '```'
+            head -c 60000 llms-check.log 2>/dev/null || echo "(no log)"
+            echo '```'
+            echo
+            echo "Fix stale links in \`public/llms-full.txt\` by hand; a live route failure means \`pages/api/llms-txt.ts\` or WordPress is down."
+          } > body.md
+          title="llms.txt check failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md
           fi
-          echo "llms.txt lists every published article and llms-full.txt links resolve." >> "$GITHUB_STEP_SUMMARY"

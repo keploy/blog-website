@@ -1,0 +1,208 @@
+/**
+ * Unit tests for /blog/llms.txt and /blog/llms-articles.txt (lib/llms-txt.ts,
+ * served by pages/api/llms-txt.ts).
+ *
+ * Run via: `npm run test:unit` (part of the required "E2E Tests (chromium)"
+ * check). No network: WordPress is a fake fetch.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import {
+  LATEST_PER_CATEGORY,
+  LLMS_ARTICLES_URL,
+  buildIndex,
+  buildRedirectMap,
+  fetchAllPosts,
+  findStalePostLinks,
+  formatArticlesTxt,
+  formatLlmsTxt,
+  type WpPost,
+} from "../../lib/llms-txt";
+import { LLMS_PREFACE } from "../../lib/llms-preface";
+
+const post = (slug: string, category: string, date: string, title = slug, extra: Partial<WpPost> = {}): WpPost => ({
+  slug,
+  title,
+  date,
+  excerpt: `<p>About ${slug} [&hellip;]</p>`,
+  seo: { metaDesc: "" },
+  categories: { nodes: [{ slug: category }] },
+  ...extra,
+});
+
+const noRedirects = new Map<string, string>();
+
+test("lists each post at its final URL, newest first, with a stable tie-break", () => {
+  const index = buildIndex(
+    [
+      post("b-post", "technology", "2026-01-01T00:00:00"),
+      post("a-post", "technology", "2026-01-01T00:00:00"),
+      post("new-post", "technology", "2026-02-01T00:00:00"),
+      post("comm", "community", "2026-01-05T00:00:00"),
+      post("uncategorised", "news", "2026-01-05T00:00:00"),
+    ],
+    noRedirects,
+  );
+  assert.deepEqual(
+    index.get("technology")!.map((a) => a.url),
+    [
+      "https://keploy.io/blog/technology/new-post",
+      "https://keploy.io/blog/technology/a-post",
+      "https://keploy.io/blog/technology/b-post",
+    ],
+  );
+  assert.equal(index.get("community")!.length, 1);
+});
+
+test("files a post under the category its redirected URL lives in", () => {
+  const map = buildRedirectMap([], [{ source: "/community/moved", destination: "/technology/moved" }]);
+  const index = buildIndex([post("moved", "community", "2026-01-01")], map);
+  assert.equal(index.get("community")!.length, 0);
+  assert.equal(index.get("technology")![0].url, "https://keploy.io/blog/technology/moved");
+});
+
+test("when redirects fold two posts into one URL, the post living there keeps its title", () => {
+  const map = buildRedirectMap(
+    [{ source: "/blog/community/canary-deployment", destination: "/blog/community/deployment-strategies" }],
+    [],
+  );
+  // The redirected-away post is newer, so it is seen first.
+  const index = buildIndex(
+    [
+      post("canary-deployment", "community", "2026-03-01", "Canary Deployment"),
+      post("deployment-strategies", "community", "2025-01-01", "Deployment Strategies"),
+    ],
+    map,
+  );
+  const list = index.get("community")!;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, "Deployment Strategies");
+});
+
+test("skips conditional, parameterised and off-site redirects", () => {
+  const map = buildRedirectMap(
+    [
+      { source: "/blog/a", destination: "/blog/b", has: [{ type: "host" }] },
+      { source: "/blog/:slug", destination: "/blog/x" },
+      { source: "/blog/c", destination: "https://example.com" },
+    ],
+    [{ source: "/d", destination: "/e" }],
+  );
+  assert.deepEqual(Array.from(map.entries()), [["/blog/d", "/blog/e"]]);
+});
+
+test("escapes brackets in titles and cleans descriptions to one line", () => {
+  const index = buildIndex(
+    [
+      post("tools", "technology", "2026-01-01", "Testing Tools in 2026 [Updated]", {
+        seo: { metaDesc: "Line one\n  line &amp; two" },
+      }),
+    ],
+    noRedirects,
+  );
+  const text = formatArticlesTxt(index);
+  assert.match(text, /- \[Testing Tools in 2026 \\\[Updated\\\]\]\(https:\/\/keploy\.io\/blog\/technology\/tools\): Line one line & two\n/);
+});
+
+test("llms.txt is the preface, the newest articles per category and a link to the rest", () => {
+  const posts = Array.from({ length: LATEST_PER_CATEGORY + 5 }, (_, i) =>
+    post(`p${String(i).padStart(3, "0")}`, "technology", `2026-01-${String((i % 28) + 1).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00:00`),
+  );
+  const index = buildIndex(posts, noRedirects);
+  const text = formatLlmsTxt(index);
+  assert.ok(text.startsWith(LLMS_PREFACE.trim()));
+  assert.equal((text.match(/^- \[p\d+\]/gm) || []).length, LATEST_PER_CATEGORY);
+  assert.ok(text.includes(`## Optional\n\n- [Every article](${LLMS_ARTICLES_URL})`));
+  assert.equal((formatArticlesTxt(index).match(/^- \[p\d+\]/gm) || []).length, posts.length);
+});
+
+test("the preface is safe inside its template literal", () => {
+  assert.ok(!LLMS_PREFACE.includes("`"));
+  assert.ok(LLMS_PREFACE.trim().startsWith("# Keploy Blog"));
+});
+
+test("the route is wired: rewrites point at the API and no static file shadows them", async () => {
+  process.env.WORDPRESS_API_URL ||= "https://wp.keploy.io/graphql";
+  const config = require("../../next.config.js");
+  const rewrites = await config.rewrites();
+  assert.ok(rewrites.some((r: any) => r.source === "/llms.txt" && r.destination === "/api/llms-txt"));
+  assert.ok(rewrites.some((r: any) => r.source === "/llms-articles.txt" && r.destination.startsWith("/api/llms-txt")));
+  for (const file of ["llms.txt", "llms-articles.txt"]) {
+    assert.ok(!existsSync(path.join(__dirname, "../../public", file)), `public/${file} would shadow the rewrite`);
+  }
+});
+
+// ---- fetchAllPosts ------------------------------------------------------
+
+type Reply = { status?: number; body?: unknown };
+function fakeFetch(replies: Reply[]) {
+  const calls: unknown[] = [];
+  const impl = (async (_url: string, init: any) => {
+    calls.push(JSON.parse(init.body).variables);
+    const r = replies[Math.min(calls.length - 1, replies.length - 1)];
+    return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200 });
+  }) as unknown as typeof fetch;
+  return { impl, calls };
+}
+const page = (nodes: WpPost[], endCursor: string | null) => ({
+  data: { posts: { nodes, pageInfo: { hasNextPage: !!endCursor, endCursor } } },
+});
+
+test("follows the cursor to the last page", async () => {
+  const { impl, calls } = fakeFetch([
+    { body: page([post("a", "technology", "2026-01-01")], "c1") },
+    { body: page([post("b", "technology", "2026-01-02")], null) },
+  ]);
+  const posts = await fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0 });
+  assert.equal(posts.length, 2);
+  assert.deepEqual(calls, [{ after: null }, { after: "c1" }]);
+});
+
+test("stops on a repeated cursor instead of looping", async () => {
+  const { impl } = fakeFetch([{ body: page([post("a", "technology", "2026-01-01")], "same") }]);
+  await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0 }), /repeated the cursor/);
+});
+
+test("retries 5xx but not 4xx or GraphQL errors", async () => {
+  const fivexx = fakeFetch([{ status: 502 }]);
+  await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: fivexx.impl, retryDelayMs: 0 }), /HTTP 502/);
+  assert.equal(fivexx.calls.length, 3);
+
+  const fourxx = fakeFetch([{ status: 403 }]);
+  await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: fourxx.impl, retryDelayMs: 0 }), /HTTP 403/);
+  assert.equal(fourxx.calls.length, 1);
+
+  const gql = fakeFetch([{ body: { errors: [{ message: "bad field" }] } }]);
+  await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: gql.impl, retryDelayMs: 0 }), /bad field/);
+  assert.equal(gql.calls.length, 1);
+});
+
+test("refuses an empty blog", async () => {
+  const { impl } = fakeFetch([{ body: page([], null) }]);
+  await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0 }), /0 posts/);
+});
+
+// ---- llms-full.txt links ------------------------------------------------
+
+test("flags llms-full.txt post links that redirect or are gone", () => {
+  const map = buildRedirectMap([], [{ source: "/community/old", destination: "/community/new" }]);
+  const index = buildIndex([post("new", "community", "2026-01-01"), post("kept", "technology", "2026-01-01")], map);
+  const problems = findStalePostLinks(
+    [
+      "https://keploy.io/blog/community/old",
+      "https://keploy.io/blog/technology/kept.",
+      "https://keploy.io/blog/technology/deleted",
+      "**https://keploy.io/blog/technology/kept**",
+      "https://keploy.io/blog/authors/someone/",
+    ].join("\n"),
+    index,
+    map,
+  );
+  assert.deepEqual(problems, [
+    "https://keploy.io/blog/community/old redirects; link https://keploy.io/blog/community/new instead",
+    "https://keploy.io/blog/technology/deleted is not a published post",
+  ]);
+});
