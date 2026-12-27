@@ -14,6 +14,7 @@ import Tag from "../../components/tag";
 import {
   getAllSlugsForCategory,
   getMoreStoriesForSlugs,
+  getPopularPosts,
   getPostAndMorePosts,
   getReviewAuthors,
 } from "../../lib/api";
@@ -39,6 +40,7 @@ import { extractAuthorBio } from "../../lib/author-box";
 import { getHowToSchema } from "../../lib/howToSchema";
 import { detectCodeLanguages, countWords, extractFaqs } from "../../utils/contentSchema";
 import { getTooltipsForSlug } from "../../config/keyword-tooltips";
+import { pickPopularPosts } from "../../lib/popular-posts";
 
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
@@ -68,7 +70,7 @@ const transformPostContent = (content: string, ppmaAuthorName: string) => {
     );
 };
 
-export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, videos }) {
+export default function Post({ post, posts, popularPosts, reviewAuthorDetails, preview, contentModals, videos }) {
   const router = useRouter();
   const { slug } = router.query;
   const morePosts = posts?.edges;
@@ -320,6 +322,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
               slug={slug}
               contentModals={contentModals}
               videos={videos}
+              popularPosts={popularPosts}
               categories={post?.categories}
             />
           </div>
@@ -406,6 +409,12 @@ export const getStaticProps: GetStaticProps = async ({
     // Same two records for every post — memoized in lib/api so a build makes
     // this request twice in total instead of twice per post.
     const authorDetails = await getReviewAuthors();
+    // No popularity metric exists in WordPress, so the sidebar gets the
+    // most recent posts in this post's category (see getPopularPosts).
+    const popularPosts = pickPopularPosts(await getPopularPosts("community"), {
+      category: "community",
+      excludeSlug: data.post?.slug,
+    });
 
     const { videos, retrySoon } = await getPostVideos(data.post?.content, {
       // modifiedGmt has no offset in WPGraphQL; `modified` is site-local time.
@@ -416,6 +425,7 @@ export const getStaticProps: GetStaticProps = async ({
         preview,
         post: data.post,
         posts: moreStories?.communityMoreStories || { edges: [] },
+        popularPosts,
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slug),
         videos,

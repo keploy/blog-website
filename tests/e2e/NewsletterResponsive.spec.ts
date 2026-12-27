@@ -50,6 +50,17 @@ async function scrollPastStickyEngagement(page: Page) {
   await page.waitForTimeout(250);
 }
 
+// The desktop sidebar is sticky below the header and scrolls internally when
+// its content (Share, Most Popular, ad, newsletter) is taller than the
+// viewport. Bring the newsletter into view before measuring it.
+async function scrollSidebarToNewsletter(page: Page) {
+  await page.evaluate(() => {
+    const aside = document.querySelector('[data-testid="desktop-sidebar-aside"]') as HTMLElement | null;
+    if (aside) aside.scrollTop = aside.scrollHeight;
+  });
+  await page.waitForTimeout(100);
+}
+
 type Rect = { top: number; bottom: number; left: number; right: number; width: number; height: number };
 
 async function measureNewsletterForm(page: Page) {
@@ -81,9 +92,12 @@ async function measureNewsletterForm(page: Page) {
     const sidebar = (card.closest('[data-testid^="blog-sidebar-"]') ||
       card.closest('aside')) as HTMLElement | null;
 
-    // Nearest vertically scrollable ancestor (e.g. newsletter wrapper on ultra-short viewports)
+    // Nearest vertically scrollable ancestor (e.g. newsletter wrapper on ultra-short viewports).
+    // The desktop aside scrolls the whole sidebar by design; that is not the
+    // newsletter's own inner scroll, so skip it.
     let scrollContainer: HTMLElement | null = null;
     for (let el = card.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (el.getAttribute('data-testid') === 'desktop-sidebar-aside') continue;
       const cs = getComputedStyle(el);
       if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight) {
         scrollContainer = el;
@@ -145,7 +159,7 @@ async function measureNewsletterForm(page: Page) {
 }
 
 test.describe('Newsletter form responsive visibility', () => {
-  test('tall desktop 1920x1080 mid-article keeps Share, Ad CTA, and full newsletter form pinned and hit-testable', async ({
+  test('tall desktop 1920x1080 mid-article keeps Share, Ad CTA pinned and the newsletter reachable and hit-testable', async ({
     page,
     baseURL,
   }) => {
@@ -153,23 +167,28 @@ test.describe('Newsletter form responsive visibility', () => {
     await openTallBlogPost(page, baseURL);
     await scrollPastStickyEngagement(page);
 
-    const m = await measureNewsletterForm(page);
-    expect(m, 'visible newsletter card must exist').not.toBeNull();
-    expect(m!.horizOverflow).toBeLessThanOrEqual(1);
-    expect(m!.headerBottom).toBeGreaterThan(0);
+    // Share + the ad CTA sit at the top of the sidebar: check them before
+    // scrolling the sidebar's own scroll area down to the newsletter.
+    const pinned = await measureNewsletterForm(page);
+    expect(pinned, 'visible newsletter card must exist').not.toBeNull();
+    expect(pinned!.horizOverflow).toBeLessThanOrEqual(1);
+    expect(pinned!.headerBottom).toBeGreaterThan(0);
 
     // Regression guard: Share + "Try for Free!" CTA must remain pinned on tall screens.
-    expect(m!.shareRect, 'Share heading must exist').not.toBeNull();
-    expect(m!.shareRect!.top).toBeGreaterThanOrEqual(m!.headerBottom);
-    expect(m!.shareRect!.bottom).toBeLessThanOrEqual(1080);
-    expect(m!.shareHit).toBe(true);
+    expect(pinned!.shareRect, 'Share heading must exist').not.toBeNull();
+    expect(pinned!.shareRect!.top).toBeGreaterThanOrEqual(pinned!.headerBottom);
+    expect(pinned!.shareRect!.bottom).toBeLessThanOrEqual(1080);
+    expect(pinned!.shareHit).toBe(true);
 
-    expect(m!.adCtaRect, 'Ad CTA must exist').not.toBeNull();
-    expect(m!.adCtaRect!.top).toBeGreaterThanOrEqual(m!.headerBottom);
-    expect(m!.adCtaRect!.bottom).toBeLessThanOrEqual(1080);
-    expect(m!.adCtaHit).toBe(true);
+    expect(pinned!.adCtaRect, 'Ad CTA must exist').not.toBeNull();
+    expect(pinned!.adCtaRect!.top).toBeGreaterThanOrEqual(pinned!.headerBottom);
+    expect(pinned!.adCtaRect!.bottom).toBeLessThanOrEqual(1080);
+    expect(pinned!.adCtaHit).toBe(true);
 
-    // Full newsletter form on screen and hit-testable.
+    // Full newsletter form reachable and hit-testable inside the sidebar.
+    await scrollSidebarToNewsletter(page);
+    const m = await measureNewsletterForm(page);
+    expect(m, 'visible newsletter card must exist').not.toBeNull();
     expect(m!.cardRect.top).toBeGreaterThanOrEqual(m!.headerBottom);
     expect(m!.cardRect.bottom).toBeLessThanOrEqual(1080);
     expect(m!.headingHit).toBe(true);
@@ -193,6 +212,7 @@ test.describe('Newsletter form responsive visibility', () => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await openTallBlogPost(page, baseURL);
       await scrollPastStickyEngagement(page);
+      await scrollSidebarToNewsletter(page);
 
       const m = await measureNewsletterForm(page);
       expect(m, 'visible newsletter card must exist').not.toBeNull();
@@ -239,6 +259,7 @@ test.describe('Newsletter form responsive visibility', () => {
     await page.setViewportSize({ width: 1440, height: 600 });
     await openTallBlogPost(page, baseURL);
     await scrollPastStickyEngagement(page);
+    await scrollSidebarToNewsletter(page);
 
     const m600 = await measureNewsletterForm(page);
     expect(m600).not.toBeNull();
@@ -262,6 +283,7 @@ test.describe('Newsletter form responsive visibility', () => {
     });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await scrollPastStickyEngagement(page);
+    await scrollSidebarToNewsletter(page);
 
     const m420Before = await measureNewsletterForm(page);
     expect(m420Before).not.toBeNull();
@@ -293,6 +315,11 @@ test.describe('Newsletter form responsive visibility', () => {
     });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await scrollPastStickyEngagement(page);
+    // Back to the top of the sidebar for the Share-vs-header checks.
+    await page.evaluate(() => {
+      const aside = document.querySelector('[data-testid="desktop-sidebar-aside"]') as HTMLElement | null;
+      if (aside) aside.scrollTop = 0;
+    });
 
     const tall0 = await page.evaluate(() => {
       const aside = document.querySelector('[data-testid="desktop-sidebar-aside"]');
@@ -399,6 +426,7 @@ test.describe('Newsletter form responsive visibility', () => {
     try {
       await openTallBlogPost(page, baseURL);
       await scrollPastStickyEngagement(page);
+      await scrollSidebarToNewsletter(page);
 
       const m = await measureNewsletterForm(page);
       expect(m, 'visible newsletter card must exist').not.toBeNull();
