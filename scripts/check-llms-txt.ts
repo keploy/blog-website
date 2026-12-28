@@ -10,14 +10,15 @@
 //
 // public/llms-full.txt is hand-written, so a post deleted, unpublished or
 // moved in WordPress leaves a stale link there; this lists each one with its
-// fix. --live confirms the deployed route answers and lists every published
-// article. It adds a unique query string so the request misses the edge cache
+// fix. --live confirms the deployed route answers with the full llms.txt (not
+// the preface-only fallback) and lists every published article. It adds a unique query string so the request misses the edge cache
 // and runs the real function (the function's in-memory copy may still be up
 // to 10 minutes old).
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  LATEST_ARTICLES_HEADING,
   LLMS_ARTICLES_URL,
   LLMS_TXT_URL,
   WORDPRESS_API_URL,
@@ -62,6 +63,11 @@ async function main() {
     const firstLine = LLMS_PREFACE.trim().split("\n")[0];
     if (!llmsTxt.startsWith(firstLine)) {
       problems.push(`${LLMS_TXT_URL} does not start with the preface in lib/llms-preface.ts`);
+    }
+    // The route answers 200 with the preface alone when WordPress fails and
+    // it has no index, so a 200 is not enough.
+    if (!llmsTxt.includes(`\n${LATEST_ARTICLES_HEADING}\n`)) {
+      problems.push(`${LLMS_TXT_URL} has no "${LATEST_ARTICLES_HEADING}" section (the preface-only fallback: WordPress failed)`);
     }
     const cutoff = new Date(Date.now() - CACHE_GRACE_MS).toISOString();
     for (const a of articles) {

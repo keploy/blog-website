@@ -1,0 +1,52 @@
+# Warms /blog/llms.txt and /blog/llms-articles.txt after each production deploy.
+#
+# Both are built from WordPress on request (pages/api/llms-txt.ts) and the
+# edge cache starts empty on each deploy, so the first request waits for a
+# full build (about 12s). scripts/warm-llms-txt.ts waits for the new deploy to
+# go live, then requests both plain URLs once, which fills the edge entry
+# crawlers hit (in the region this runs from) and fails the run if either file
+# is not a full 200 (for llms.txt, one with the "## Latest Articles" section).
+#
+# Vercel deploys main but reports nothing to GitHub for this repo (no
+# deployments, no commit statuses), so this runs on push to main rather than
+# on deployment_status, and the script watches the blog's build id instead.
+name: llms.txt warm
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llms-txt-warm
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Warm llms.txt after deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wait for the deploy, then request both files
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            npm run --silent warm:llms-txt -- --wait-for-deploy
+          else
+            npm run --silent warm:llms-txt
+          fi

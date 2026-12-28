@@ -49,6 +49,13 @@ const FETCH_ATTEMPTS = 3;
 export const DEFAULT_DEADLINE_MS = 45000;
 /** How long one built index is reused in memory, per function instance. */
 export const INDEX_TTL_MS = 10 * 60 * 1000;
+/**
+ * After a failed build, how long requests get that failure (and the route's
+ * fallback) at once instead of each waiting up to the deadline again.
+ */
+export const RETRY_AFTER_FAILURE_MS = 60 * 1000;
+/** The heading that only a full llms.txt has; the preface-only fallback lacks it. */
+export const LATEST_ARTICLES_HEADING = "## Latest Articles";
 const MAX_DESCRIPTION = 200;
 
 export const CATEGORIES = [
@@ -168,7 +175,17 @@ async function queryWordPress(
         throw new RetryableError(`WPGraphQL returned HTTP ${res.status}`);
       }
       if (!res.ok) throw new Error(`WPGraphQL returned HTTP ${res.status}`);
-      const json: any = await res.json();
+      let json: any;
+      try {
+        json = await res.json();
+      } catch (error: any) {
+        // A connection dropped mid-body (or a cut-off body) is worth a retry.
+        throw new RetryableError(
+          error?.name === "AbortError"
+            ? `WPGraphQL timed out after ${timeoutMs}ms`
+            : `WPGraphQL response could not be read: ${error?.message ?? error}`,
+        );
+      }
       if (json.errors?.length) {
         throw new Error(
           `WPGraphQL errors: ${json.errors.map((e: any) => e.message).join("; ")}`,
@@ -331,7 +348,10 @@ function decodeEntities(s: string): string {
         code[1] === "x" || code[1] === "X"
           ? parseInt(code.slice(2), 16)
           : parseInt(code.slice(1), 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+      // String.fromCodePoint throws above 0x10FFFF; lone surrogates are not text.
+      return n >= 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff)
+        ? String.fromCodePoint(n)
+        : m;
     }
     return ENTITIES[code.toLowerCase()] ?? m;
   });
@@ -425,23 +445,36 @@ export async function loadLlmsIndex(
 
 // One index per function instance, reused for INDEX_TTL_MS. Concurrent
 // requests (llms.txt and llms-articles.txt included) share one in-flight
-// WordPress fetch. A failure is not kept, so the next request tries again.
+// WordPress fetch. A failure is not cached as an index: for
+// RETRY_AFTER_FAILURE_MS the same error comes back at once (so the route can
+// fall back without waiting), then the next request tries WordPress again.
+// The last index that built is kept apart and never cleared by a failure, so
+// the route can still serve it while WordPress is down (getLastGoodLlmsIndex).
 let cachedIndex: { promise: Promise<LlmsIndex>; at: number } | null = null;
+let lastFailure: { error: unknown; at: number } | null = null;
+let lastGoodIndex: LlmsIndex | null = null;
 
 export function getLlmsIndex({
   endpoint = WORDPRESS_API_URL,
   ttlMs = INDEX_TTL_MS,
+  retryAfterMs = RETRY_AFTER_FAILURE_MS,
   ...options
-}: FetchOptions & { endpoint?: string; ttlMs?: number } = {}): Promise<LlmsIndex> {
+}: FetchOptions & { endpoint?: string; ttlMs?: number; retryAfterMs?: number } = {}): Promise<LlmsIndex> {
   if (cachedIndex && Date.now() - cachedIndex.at < ttlMs) return cachedIndex.promise;
+  if (!cachedIndex && lastFailure && Date.now() - lastFailure.at < retryAfterMs) {
+    return Promise.reject(lastFailure.error);
+  }
   const entry = { at: Date.now(), promise: null as unknown as Promise<LlmsIndex> };
   entry.promise = loadLlmsIndex(endpoint, options).then(
     (index) => {
       entry.at = Date.now(); // fresh from when WordPress answered
+      lastGoodIndex = index;
+      lastFailure = null;
       return index;
     },
     (error) => {
       if (cachedIndex === entry) cachedIndex = null;
+      lastFailure = { error, at: Date.now() };
       throw error;
     },
   );
@@ -449,9 +482,16 @@ export function getLlmsIndex({
   return entry.promise;
 }
 
-/** For tests: forget the cached index. */
+/** The last index this instance built, however old; null if none has. */
+export function getLastGoodLlmsIndex(): LlmsIndex | null {
+  return lastGoodIndex;
+}
+
+/** For tests: forget the cached index, the last failure and the last good index. */
 export function clearLlmsIndexCache(): void {
   cachedIndex = null;
+  lastFailure = null;
+  lastGoodIndex = null;
 }
 
 const articleLine = (a: Article) =>
@@ -465,7 +505,7 @@ export function formatLlmsTxt(byCategory: LlmsIndex): string {
   const out = [
     LLMS_PREFACE.trim(),
     "",
-    "## Latest Articles",
+    LATEST_ARTICLES_HEADING,
     "",
     `The newest ${LATEST_PER_CATEGORY} articles of each category. All ${total(byCategory)} published articles, with descriptions: ${LLMS_ARTICLES_URL}`,
   ];
@@ -481,6 +521,14 @@ export function formatLlmsTxt(byCategory: LlmsIndex): string {
     `- [Every article](${LLMS_ARTICLES_URL}): all ${total(byCategory)} published articles, grouped by category, newest first`,
   );
   return out.join("\n") + "\n";
+}
+
+/**
+ * /blog/llms.txt when WordPress fails and this instance has no index yet:
+ * the hand-written preface alone, which needs nothing from WordPress.
+ */
+export function formatPrefaceOnlyLlmsTxt(): string {
+  return LLMS_PREFACE.trim() + "\n";
 }
 
 /** /blog/llms-articles.txt: every published article. */

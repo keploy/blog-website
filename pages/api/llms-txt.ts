@@ -2,6 +2,8 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import {
   formatArticlesTxt,
   formatLlmsTxt,
+  formatPrefaceOnlyLlmsTxt,
+  getLastGoodLlmsIndex,
   getLlmsIndex,
   type LlmsIndex,
 } from "../../lib/llms-txt";
@@ -21,32 +23,49 @@ export const config = { maxDuration: 60 };
 // Caching:
 //   - Edge: s-maxage below, so WordPress is asked about once an hour per
 //     region. The edge cache is cleared on each deploy and is per region, so
-//     the first request after a deploy waits for a full build.
+//     the first request after a deploy waits for a full build;
+//     .github/workflows/llms-txt-warm.yml makes that request once after each
+//     production deploy.
 //   - Memory: the query string is part of the edge cache key, so
 //     /blog/llms.txt?x=<random> always misses the edge. getLlmsIndex keeps one
 //     index per warm instance for 10 minutes, with one shared in-flight fetch
 //     for both files, so those misses do not each reach WordPress.
-export function createLlmsTxtHandler(loadIndex: () => Promise<LlmsIndex> = () => getLlmsIndex()) {
+//
+// When WordPress fails:
+//   - either file: the last index this instance built, if it has one;
+//   - llms.txt without one: 200 with just the hand-written preface, which
+//     needs nothing from WordPress;
+//   - llms-articles.txt without one: 503, since it is nothing but the list.
+// Every fallback is no-store, so the edge never keeps a stale or short copy
+// in place of the full one, and X-Llms-Fallback says which one it was.
+const FULL_CACHE = "public, s-maxage=3600, stale-while-revalidate=86400";
+
+export function createLlmsTxtHandler(
+  loadIndex: () => Promise<LlmsIndex> = () => getLlmsIndex(),
+  lastGoodIndex: () => LlmsIndex | null = getLastGoodLlmsIndex,
+) {
   return async function handler(req: NextApiRequest, res: NextApiResponse) {
+    const articles = req.query.file === "articles";
+    const format = articles ? formatArticlesTxt : formatLlmsTxt;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
     try {
-      const byCategory = await loadIndex();
-      const body =
-        req.query.file === "articles"
-          ? formatArticlesTxt(byCategory)
-          : formatLlmsTxt(byCategory);
+      const body = format(await loadIndex());
       // Public, identical for every visitor; keep serving the last good copy
       // while a refresh runs.
-      res.setHeader(
-        "Cache-Control",
-        "public, s-maxage=3600, stale-while-revalidate=86400"
-      );
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Cache-Control", FULL_CACHE);
       res.status(200).send(body);
     } catch (e: any) {
-      // Never cache a failure: the edge keeps the last good copy, if it has one.
       res.setHeader("Cache-Control", "no-store");
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      res.status(503).send(`llms.txt is temporarily unavailable: ${e?.message || "WordPress did not answer"}\n`);
+      const lastGood = lastGoodIndex();
+      if (lastGood) {
+        res.setHeader("X-Llms-Fallback", "last-good");
+        res.status(200).send(format(lastGood));
+      } else if (!articles) {
+        res.setHeader("X-Llms-Fallback", "preface");
+        res.status(200).send(formatPrefaceOnlyLlmsTxt());
+      } else {
+        res.status(503).send(`llms-articles.txt is temporarily unavailable: ${e?.message || "WordPress did not answer"}\n`);
+      }
     }
   };
 }

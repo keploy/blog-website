@@ -22,6 +22,7 @@ import {
   findStalePostLinks,
   formatArticlesTxt,
   formatLlmsTxt,
+  getLastGoodLlmsIndex,
   type WpPost,
 } from "../../lib/llms-txt";
 import { LLMS_PREFACE } from "../../lib/llms-preface";
@@ -122,6 +123,20 @@ test("escapes brackets in titles and cleans descriptions to one line", () => {
   assert.match(text, /- \[Testing Tools in 2026 \\\[Updated\\\]\]\(https:\/\/keploy\.io\/blog\/technology\/tools\): Line one line & two\n/);
 });
 
+test("an out-of-range numeric entity is left as written instead of throwing", () => {
+  const index = buildIndex(
+    [
+      post("good", "technology", "2026-01-02", "Good &#8217; &#x1F600;"),
+      post("bad", "technology", "2026-01-01", "Bad &#9999999999;"),
+      post("surrogate", "technology", "2026-01-01", "Half &#xD800;"),
+    ],
+    noRedirects,
+  );
+  const titles = index.get("technology")!.map((a) => a.title);
+  assert.deepEqual(titles, ["Good \u2019 \u{1F600}", "Bad &#9999999999;", "Half &#xD800;"]);
+  assert.match(formatLlmsTxt(index), /\[Bad &#9999999999;\]/);
+});
+
 test("llms.txt is the preface, the newest articles per category and a link to the rest", () => {
   const posts = Array.from({ length: LATEST_PER_CATEGORY + 5 }, (_, i) =>
     post(`p${String(i).padStart(3, "0")}`, "technology", `2026-01-${String((i % 28) + 1).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00:00`),
@@ -196,6 +211,20 @@ test("retries 5xx but not 4xx or GraphQL errors", async () => {
   assert.equal(gql.calls.length, 1);
 });
 
+test("retries when the body cannot be read", async () => {
+  let calls = 0;
+  const impl = (async () => {
+    calls++;
+    if (calls === 1) {
+      return { status: 200, ok: true, json: async () => { throw new TypeError("terminated"); } };
+    }
+    return new Response(JSON.stringify(page([post("a", "technology", "2026-01-01")], null)));
+  }) as unknown as typeof fetch;
+  const posts = await fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0 });
+  assert.equal(calls, 2);
+  assert.equal(posts.length, 1);
+});
+
 test("refuses an empty blog", async () => {
   const { impl } = fakeFetch([{ body: page([], null) }]);
   await assert.rejects(fetchAllPosts("http://wp", { fetchImpl: impl, retryDelayMs: 0 }), /0 posts/);
@@ -268,12 +297,15 @@ test("both files share one in-flight WordPress fetch, reused until the TTL", asy
   clearLlmsIndexCache();
 });
 
-test("a failed build is not cached", async () => {
+test("a failed build is not cached; WordPress is asked again after the retry wait", async () => {
   clearLlmsIndexCache();
   const failing = fakeFetch([{ status: 403 }]);
   await assert.rejects(getLlmsIndex({ endpoint: "http://wp", fetchImpl: failing.impl }), /HTTP 403/);
   const { impl, calls } = onePage();
-  const index = await getLlmsIndex({ endpoint: "http://wp", fetchImpl: impl });
+  // Within the wait the same failure comes back at once, without a request.
+  await assert.rejects(getLlmsIndex({ endpoint: "http://wp", fetchImpl: impl }), /HTTP 403/);
+  assert.equal(calls.length, 0);
+  const index = await getLlmsIndex({ endpoint: "http://wp", fetchImpl: impl, retryAfterMs: 0 });
   assert.equal(calls.length, 1);
   assert.equal(index.get("technology")!.length, 1);
   clearLlmsIndexCache();
@@ -287,17 +319,51 @@ function fakeRes() {
   return res;
 }
 
-test("the route answers 503, no-store, text/plain when WordPress fails", async () => {
-  const failing = fakeFetch([{ status: 502 }]);
-  const handler = createLlmsTxtHandler(() =>
-    getLlmsIndex({ endpoint: "http://wp", fetchImpl: failing.impl, retryDelayMs: 0, ttlMs: 0 }),
-  );
+const failingIndex = () =>
+  getLlmsIndex({ endpoint: "http://wp", fetchImpl: fakeFetch([{ status: 502 }]).impl, retryDelayMs: 0, ttlMs: 0, retryAfterMs: 0 });
+
+test("WordPress down, no index yet: llms-articles.txt is 503, no-store, text/plain", async () => {
+  clearLlmsIndexCache();
   const res = fakeRes();
-  await handler({ query: {} } as any, res);
+  await createLlmsTxtHandler(failingIndex)({ query: { file: "articles" } } as any, res);
   assert.equal(res.statusCode, 503);
   assert.equal(res.headers["cache-control"], "no-store");
   assert.match(res.headers["content-type"], /^text\/plain/);
   assert.match(res.body, /temporarily unavailable: WPGraphQL returned HTTP 502/);
+  clearLlmsIndexCache();
+});
+
+test("WordPress down, no index yet: llms.txt is 200 with just the preface, no-store", async () => {
+  clearLlmsIndexCache();
+  const res = fakeRes();
+  await createLlmsTxtHandler(failingIndex)({ query: {} } as any, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers["cache-control"], "no-store");
+  assert.equal(res.headers["x-llms-fallback"], "preface");
+  assert.match(res.headers["content-type"], /^text\/plain/);
+  assert.equal(res.body, LLMS_PREFACE.trim() + "\n");
+  assert.ok(!res.body.includes("## Latest Articles"));
+  clearLlmsIndexCache();
+});
+
+test("WordPress down after a good build: both files serve the last good index, no-store", async () => {
+  clearLlmsIndexCache();
+  const { impl } = onePage();
+  const good = await getLlmsIndex({ endpoint: "http://wp", fetchImpl: impl, ttlMs: 0 });
+  await assert.rejects(failingIndex(), /HTTP 502/);
+  // The failed refresh does not clear the last good index.
+  assert.equal(getLastGoodLlmsIndex(), good);
+  for (const [query, expected] of [
+    [{}, formatLlmsTxt(good)],
+    [{ file: "articles" }, formatArticlesTxt(good)],
+  ] as const) {
+    const res = fakeRes();
+    await createLlmsTxtHandler(failingIndex)({ query } as any, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers["cache-control"], "no-store");
+    assert.equal(res.headers["x-llms-fallback"], "last-good");
+    assert.equal(res.body, expected);
+  }
   clearLlmsIndexCache();
 });
 

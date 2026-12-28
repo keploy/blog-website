@@ -9,7 +9,10 @@
 # This job covers what a pull request cannot change: scripts/check-llms-txt.ts
 #   - lists post links in the hand-written public/llms-full.txt that WordPress
 #     no longer publishes at that URL;
-#   - confirms the live route answers and lists every published article.
+#   - confirms the live route answers with the full llms.txt (a "## Latest
+#     Articles" section, so the preface-only fallback fails it) and lists
+#     every published article.
+# .github/workflows/llms-txt-warm.yml warms both files after each deploy.
 # Issues are turned off on this repo, so the failed scheduled run is the
 # alert: GitHub emails whoever last changed the cron schedule, and the run
 # shows an error annotation and the check's output in its summary.
