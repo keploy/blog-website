@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-24</lastmod>
+    <lastmod>2026-12-28</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-24</lastmod>
+    <lastmod>2026-12-28</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -422,7 +422,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-mocking-tools</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2026-12-28</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/api-mocking-tools-featured-1.webp</image:loc>
@@ -2500,6 +2500,15 @@
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/01/featured-postman-alternative1.webp</image:loc>
       <image:title>Postman Alternative</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://keploy.io/blog/community/postman-api-testing</loc>
+    <lastmod>2026-12-24</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/postman-api-testing-cover.webp</image:loc>
+      <image:title>Postman API testing: a collection run with every test passing</image:title>
     </image:image>
   </url>
   <url>
