@@ -105,12 +105,12 @@ const TwitterTestimonials = () => {
 
         <Marquee paused={paused} pauseOnHover repeat={2} className="[--duration:17s]">
           {firstRow.map((tweet) => (
-            <ReviewCard key={tweet.id} {...tweet} />
+            <ReviewCard key={tweet.post} {...tweet} />
           ))}
         </Marquee>
         <Marquee paused={paused} reverse pauseOnHover repeat={2} className="[--duration:17s]">
           {secondRow.map((tweet) => (
-            <ReviewCard key={tweet.id} {...tweet} />
+            <ReviewCard key={tweet.post} {...tweet} />
           ))}
         </Marquee>
 
