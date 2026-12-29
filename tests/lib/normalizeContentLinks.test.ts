@@ -156,6 +156,14 @@ test("app links get https, landing redirects resolve to the blog post", () => {
   assert.equal(normalizeKeployHref("https://example.com/docs"), "https://example.com/docs");
 });
 
+test("old host links that already carry a /blog path keep it", () => {
+  assert.equal(
+    normalizeKeployHref("https://community.keploy.io/blog/community/soap-vs-rest"),
+    `${B}/community/soap-vs-rest`,
+  );
+  assert.equal(normalizeKeployHref("https://blog.keploy.io/blog"), B);
+});
+
 test("old hosts without a scheme, with a port or a query still land on the final url", () => {
   assert.equal(normalizeKeployHref("//community.keploy.io/soap-vs-rest"), `${B}/community/soap-vs-rest`);
   assert.equal(normalizeKeployHref("docs.keploy.io/docs/server/install"), "https://keploy.io/docs/server/install/");
@@ -233,6 +241,7 @@ test("only junk-suffixed slugs count as mangled", () => {
   assert.equal(isMangledSlug("what-is-a-flaky-test)", "what-is-a-flaky-test"), true);
   assert.equal(isMangledSlug("guide-to-automated-testing-tools-in-2025%5D", "guide-to-automated-testing-tools-in-2025"), true);
   assert.equal(isMangledSlug("docker-containers**", "docker-containers"), true);
+  assert.equal(isMangledSlug("what-is-a-flaky-test;", "what-is-a-flaky-test"), true);
   assert.equal(isMangledSlug("what-is-a-flaky-test", "what-is-a-flaky-test"), false);
   assert.equal(isMangledSlug("getting-started-unit-testing-go", "some-other-post"), false);
   assert.equal(isMangledSlug("unit-testing-in-go", "unit-testing"), false);

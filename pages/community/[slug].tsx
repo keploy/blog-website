@@ -375,17 +375,6 @@ export const getStaticProps: GetStaticProps = async ({
       };
     }
 
-    // A mangled link would render the post as a duplicate; send it to the
-    // post's final URL. Only for junk-suffixed slugs, never a prerendered path.
-    if (data.post.slug && isMangledSlug(String(slug), data.post.slug)) {
-      return {
-        redirect: {
-          destination: resolveRenamedPath(`/blog/community/${data.post.slug}`).replace(/^\/blog/, ""),
-          permanent: true,
-        },
-      };
-    }
-
     // Validate that this post belongs to the "community" category.
     // Without this check, posts from "technology" are also accessible at
     // /community/SLUG (duplicate content). If the post is not in the
@@ -411,6 +400,17 @@ export const getStaticProps: GetStaticProps = async ({
       return {
         notFound: true,
         revalidate: REVALIDATE_NOT_FOUND,
+      };
+    }
+
+    // A mangled link would render the post as a duplicate; send it to the
+    // post's final URL. Only for junk-suffixed slugs, never a prerendered path.
+    if (data.post.slug && isMangledSlug(String(slug), data.post.slug)) {
+      return {
+        redirect: {
+          destination: resolveRenamedPath(`/blog/community/${data.post.slug}`).replace(/^\/blog/, ""),
+          permanent: true,
+        },
       };
     }
 

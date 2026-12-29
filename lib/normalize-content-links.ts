@@ -16,7 +16,7 @@ const MAX_REDIRECT_HOPS = 5;
 
 // Old hosts that redirect into keploy.io, dropping the query string:
 // community.keploy.io/<slug> -> /blog/community/<slug>,
-// blog.keploy.io/<slug> -> /blog/technology/<slug>,
+// blog.keploy.io/<slug> -> /blog/technology/<slug> (/blog/... paths stay as is),
 // docs.keploy.io/x -> /docs/x (docs.keploy.io/docs/x keeps its /docs).
 const OLD_HOST_PREFIX: Record<string, string> = {
   "community.keploy.io": `${BLOG_PREFIX}/community`,
@@ -65,12 +65,8 @@ export function resolveRenamedPath(path: string): string {
   return current;
 }
 
-// Listing pages link /<category>/<slug> straight from WordPress, so a published
-// post whose URL redirects (an old duplicate, or a post filed under the wrong
-// category) is linked through a 308. Drop the duplicates and point category
-// moves at the category the post is served from.
-// True when `requested` is the post's slug plus stray trailing punctuation
-// ("slug]", "slug)", "slug:", "slug**"), the loose match WordPress resolves.
+// True when `requested` is the post's slug plus trailing junk ("slug]",
+// "slug;", "slug**"), the loose match WordPress resolves.
 export function isMangledSlug(requested: string, real: string): boolean {
   const decode = (v: string) => {
     try {
@@ -81,9 +77,13 @@ export function isMangledSlug(requested: string, real: string): boolean {
   };
   const r = decode(requested);
   const p = decode(real);
-  return r !== p && r.startsWith(p) && /^[\])}:*"'.,]+$/.test(r.slice(p.length));
+  return r !== p && r.startsWith(p) && /^[^a-z0-9_-]/i.test(r.slice(p.length));
 }
 
+// Listing pages link /<category>/<slug> straight from WordPress, so a published
+// post whose URL redirects (an old duplicate, or a post filed under the wrong
+// category) is linked through a 308. Drop the duplicates and point category
+// moves at the category the post is served from.
 export function withFinalPostUrls<T extends { node?: any }>(edges: T[]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];
@@ -142,7 +142,9 @@ export function normalizeKeployHref(href: string): string {
 
   const oldHostPrefix = OLD_HOST_PREFIX[url.hostname];
   if (oldHostPrefix !== undefined) {
-    if (oldHostPrefix) {
+    if (/^\/blog(\/|$)/.test(url.pathname)) {
+      // Already a full blog path.
+    } else if (oldHostPrefix) {
       url.pathname = `${oldHostPrefix}${url.pathname === "/" ? "" : url.pathname}`;
     } else if (!url.pathname.startsWith("/docs")) {
       url.pathname = `/docs${url.pathname}`;
