@@ -182,8 +182,19 @@ export function extractFaqs(
   return faqs.length >= 2 ? faqs : [];
 }
 
-const JSON_LD_BLOCK =
-  /(<p[^>]*>\s*)?<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>(\s*<\/p>)?/gi;
+const SCRIPT_IN_BODY = /(<p\b[^>]*>\s*)?(<script\b[^>]*>)([\s\S]*?)<\/script>(\s*<\/p>)?/gi;
+
+/** The JSON-LD document without its FAQPage nodes, or null when nothing is left. */
+function withoutFaqPage(doc: any): any {
+  if (Array.isArray(doc)) {
+    const rest = doc.map(withoutFaqPage).filter(Boolean);
+    return rest.length ? rest : null;
+  }
+  if ([].concat(doc?.["@type"]).includes("FAQPage")) return null;
+  if (!Array.isArray(doc?.["@graph"])) return doc;
+  const graph = withoutFaqPage(doc["@graph"]);
+  return graph && { ...doc, "@graph": graph };
+}
 
 /**
  * Removes FAQPage JSON-LD pasted into a post body when the page already builds
@@ -192,8 +203,15 @@ const JSON_LD_BLOCK =
  */
 export function dropPastedFaqSchema(html: string): string {
   if (!html.includes("ld+json") || !extractFaqs(html).length) return html;
-  return html.replace(JSON_LD_BLOCK, (block, open = "", json, close = "") => {
-    if (!/"@type"\s*:\s*"FAQPage"/.test(json)) return block;
+  return html.replace(SCRIPT_IN_BODY, (block, open = "", tag, json, close = "") => {
+    if (!tag.includes("ld+json") || !json.includes("FAQPage")) return block;
+    let rest = null;
+    try {
+      rest = withoutFaqPage(JSON.parse(json));
+    } catch {
+      // Broken JSON is no use to a crawler either, so drop it.
+    }
+    if (rest) return `${open}${tag}${JSON.stringify(rest).replace(/</g, "\\u003c")}</script>${close}`;
     // Only drop the <p> wrapper when the script was all it held.
     return open && close ? "" : open + close;
   });

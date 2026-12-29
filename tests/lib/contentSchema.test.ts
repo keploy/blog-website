@@ -145,3 +145,21 @@ test("dropPastedFaqSchema keeps other schema, and FAQPage we cannot rebuild", ()
   const noFaqSection = "<h2>Intro</h2><p>Body.</p>" + pastedFaq;
   assert.equal(dropPastedFaqSchema(noFaqSection), noFaqSection);
 });
+
+test("dropPastedFaqSchema takes only the FAQPage out of a mixed block", () => {
+  const ld = (doc: unknown) => `<script type="application/ld+json">${JSON.stringify(doc)}</script>`;
+  const video = { "@type": "VideoObject", name: "Demo" };
+  const graph = (nodes: unknown[]) => ld({ "@context": "https://schema.org", "@graph": nodes });
+  assert.equal(
+    dropPastedFaqSchema(faqBody + graph([video, { "@type": "FAQPage", mainEntity: [] }])),
+    faqBody + graph([video]),
+  );
+  assert.equal(dropPastedFaqSchema(faqBody + ld([video, { "@type": ["FAQPage"] }])), faqBody + ld([video]));
+  assert.equal(dropPastedFaqSchema(faqBody + graph([{ "@type": "FAQPage" }])), faqBody);
+});
+
+test("dropPastedFaqSchema stays fast on unclosed script tags", () => {
+  const start = Date.now();
+  dropPastedFaqSchema(faqBody + "<p><script application/ld+json".repeat(2000));
+  assert.ok(Date.now() - start < 1000);
+});
