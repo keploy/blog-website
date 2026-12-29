@@ -66,8 +66,12 @@ function safeFromCodePoint(n: number): string {
   }
 }
 
+const SCRIPT_BLOCK = /<script\b[^>]*>[\s\S]*?<\/script>/gi;
+
 function stripTags(s: string): string {
   return s
+    // Script bodies are not visible text, so they go before the tags do.
+    .replace(SCRIPT_BLOCK, " ")
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/g, " ")
     // Decode numeric/hex entities (WP emits &#8217; &#8220; &#8211; etc.) so
@@ -111,6 +115,7 @@ export function extractFaqs(
   max = 10,
 ): { question: string; answer: string }[] {
   if (!html) return [];
+  html = html.replace(SCRIPT_BLOCK, " ");
 
   // 1. Locate the FAQ marker heading and its level.
   const headingRe = /<h([2-4])[^>]*>([\s\S]*?)<\/h\1>/gi;
@@ -175,6 +180,23 @@ export function extractFaqs(
     }
   }
   return faqs.length >= 2 ? faqs : [];
+}
+
+const JSON_LD_BLOCK =
+  /(<p[^>]*>\s*)?<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>(\s*<\/p>)?/gi;
+
+/**
+ * Removes FAQPage JSON-LD pasted into a post body when the page already builds
+ * its own from the visible FAQ, since Google accepts only one per page. A post
+ * whose FAQ we cannot extract keeps the pasted block.
+ */
+export function dropPastedFaqSchema(html: string): string {
+  if (!html.includes("ld+json") || !extractFaqs(html).length) return html;
+  return html.replace(JSON_LD_BLOCK, (block, open = "", json, close = "") => {
+    if (!/"@type"\s*:\s*"FAQPage"/.test(json)) return block;
+    // Only drop the <p> wrapper when the script was all it held.
+    return open && close ? "" : open + close;
+  });
 }
 
 /**

@@ -1,8 +1,11 @@
+import { dropPastedFaqSchema } from "../utils/contentSchema";
+
 const API_URL = process.env.WORDPRESS_API_URL || process.env.NEXT_PUBLIC_WORDPRESS_API_URL
 
 /**
  * Normalize a post node from WordPress — default null title/excerpt to empty
- * strings so downstream consumers never hit null runtime crashes.
+ * strings so downstream consumers never hit null runtime crashes, and drop
+ * pasted FAQ schema that would duplicate the one the page builds.
  */
 function normalizePostNode(node: any): any {
   if (!node) return node;
@@ -10,6 +13,7 @@ function normalizePostNode(node: any): any {
     ...node,
     title: node.title ?? '',
     excerpt: node.excerpt ?? '',
+    ...(node.content ? { content: dropPastedFaqSchema(node.content) } : {}),
   };
 }
 
