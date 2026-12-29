@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_DEADLINE_MS,
   LATEST_PER_CATEGORY,
   LLMS_ARTICLES_URL,
   buildIndex,
@@ -378,6 +380,67 @@ test("the route serves llms-articles.txt with the edge cache header", async () =
   assert.match(res.headers["cache-control"], /s-maxage=3600/);
   assert.ok(res.body.startsWith("# Keploy Blog: every article"));
   clearLlmsIndexCache();
+});
+
+// A fetch that never answers, but stops when its request is aborted.
+const hangingFetch = ((_url: string, init: any) =>
+  new Promise((_, reject) => {
+    init.signal.addEventListener("abort", () =>
+      reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+    );
+  })) as unknown as typeof fetch;
+
+test("the route's deadline leaves room under CloudFront's 30s origin timeout", () => {
+  assert.ok(DEFAULT_DEADLINE_MS <= 25000, `deadline ${DEFAULT_DEADLINE_MS}ms`);
+  // A hang still gets a second attempt before the deadline.
+  assert.ok(DEFAULT_ATTEMPT_TIMEOUT_MS * 2 + 1000 < DEFAULT_DEADLINE_MS);
+});
+
+test("WordPress hanging on every request: the route falls back by the deadline", async () => {
+  // Scaled down: 100ms per attempt, 250ms in all (the real ones are 10s and 25s).
+  for (const [query, status] of [
+    [{}, 200],
+    [{ file: "articles" }, 503],
+  ] as const) {
+    clearLlmsIndexCache();
+    const handler = createLlmsTxtHandler(
+      () =>
+        getLlmsIndex({
+          endpoint: "http://wp",
+          fetchImpl: hangingFetch,
+          retryDelayMs: 10,
+          attemptTimeoutMs: 100,
+          deadlineMs: 250,
+          ttlMs: 0,
+          retryAfterMs: 0,
+        }),
+      getLastGoodLlmsIndex,
+      10000, // the handler's own cap stays out of the way: the build deadline answers
+    );
+    const res = fakeRes();
+    const started = Date.now();
+    await handler({ query } as any, res);
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed >= 200 && elapsed < 600, `answered after ${elapsed}ms`);
+    assert.equal(res.statusCode, status);
+    assert.equal(res.headers["cache-control"], "no-store");
+    if (status === 200) assert.equal(res.headers["x-llms-fallback"], "preface");
+    else assert.match(res.body, /temporarily unavailable: .*WPGraphQL timed out/);
+  }
+  clearLlmsIndexCache();
+});
+
+test("the route stops waiting at its own deadline even if a request ignores its abort", async () => {
+  clearLlmsIndexCache();
+  const handler = createLlmsTxtHandler(() => new Promise(() => {}), getLastGoodLlmsIndex, 100);
+  const res = fakeRes();
+  const started = Date.now();
+  await handler({ query: {} } as any, res);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 90 && elapsed < 500, `answered after ${elapsed}ms`);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers["x-llms-fallback"], "preface");
+  assert.equal(res.headers["cache-control"], "no-store");
 });
 
 // ---- llms-full.txt links ------------------------------------------------

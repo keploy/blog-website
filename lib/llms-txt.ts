@@ -38,15 +38,19 @@ export const WORDPRESS_API_URL =
 const PAGE_SIZE = 100;
 /** WordPress has about 600 posts; 50 pages of 100 is a loop, not a blog. */
 const MAX_PAGES = 50;
-const FETCH_TIMEOUT_MS = 15000;
+/** One request's limit, cut further to what is left of the deadline. */
+export const DEFAULT_ATTEMPT_TIMEOUT_MS = 10000;
 const FETCH_ATTEMPTS = 3;
 /**
  * Total time for one build. Pages follow a cursor, so they are sequential
- * (about 6 pages at 2s each today); no page or retry starts after this, and
- * each request is cut off at what is left. Below the route's maxDuration (60s)
- * so it can still answer 503.
+ * (about 6 pages at 2s each today, 12-14s in all); no page or retry starts
+ * after this, and each request is cut off at what is left. keploy.io/blog sits
+ * behind CloudFront, whose default origin timeout is 30s, so the route has to
+ * answer (in full or with its fallback) well before that: if WordPress hangs,
+ * 10s + 1s wait + 10s + 2s wait + the 2s left ends the build at 25s.
+ * Scripts with no CDN in front pass a longer deadlineMs.
  */
-export const DEFAULT_DEADLINE_MS = 45000;
+export const DEFAULT_DEADLINE_MS = 25000;
 /** How long one built index is reused in memory, per function instance. */
 export const INDEX_TTL_MS = 10 * 60 * 1000;
 /**
@@ -124,16 +128,25 @@ export type FetchOptions = {
   retryDelayMs?: number;
   /** Total time budget in ms (default DEFAULT_DEADLINE_MS). */
   deadlineMs?: number;
+  /** One request's limit in ms (default DEFAULT_ATTEMPT_TIMEOUT_MS). */
+  attemptTimeoutMs?: number;
 };
 
-type Budget = { fetchImpl: typeof fetch; retryDelayMs: number; deadlineMs: number; deadlineAt: number };
+type Budget = {
+  fetchImpl: typeof fetch;
+  retryDelayMs: number;
+  attemptTimeoutMs: number;
+  deadlineMs: number;
+  deadlineAt: number;
+};
 
 function budgetFrom({
   fetchImpl = fetch,
   retryDelayMs = 1000,
   deadlineMs = DEFAULT_DEADLINE_MS,
+  attemptTimeoutMs = DEFAULT_ATTEMPT_TIMEOUT_MS,
 }: FetchOptions): Budget {
-  return { fetchImpl, retryDelayMs, deadlineMs, deadlineAt: Date.now() + deadlineMs };
+  return { fetchImpl, retryDelayMs, attemptTimeoutMs, deadlineMs, deadlineAt: Date.now() + deadlineMs };
 }
 
 function deadlineError(budget: Budget, lastError?: unknown): Error {
@@ -152,7 +165,7 @@ async function queryWordPress(
   for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt++) {
     const remaining = budget.deadlineAt - Date.now();
     if (remaining <= 0) throw deadlineError(budget, lastError);
-    const timeoutMs = Math.min(FETCH_TIMEOUT_MS, remaining);
+    const timeoutMs = Math.min(budget.attemptTimeoutMs, remaining);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {

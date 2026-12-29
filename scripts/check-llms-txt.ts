@@ -44,8 +44,9 @@ async function fetchText(url: string): Promise<string> {
 }
 
 async function main() {
-  // No time limit to meet here, unlike the route.
-  const posts = await fetchAllPosts(WORDPRESS_API_URL, { deadlineMs: 120000 });
+  // No CDN timeout to meet here, unlike the route (25s): allow a slow
+  // WordPress more time per request and in all.
+  const posts = await fetchAllPosts(WORDPRESS_API_URL, { deadlineMs: 120000, attemptTimeoutMs: 30000 });
   const byCategory = buildIndex(posts);
   const articles = Array.from(byCategory.values()).flat();
   const problems: string[] = [];

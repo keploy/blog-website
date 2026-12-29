@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import {
+  DEFAULT_DEADLINE_MS,
   formatArticlesTxt,
   formatLlmsTxt,
   formatPrefaceOnlyLlmsTxt,
@@ -12,9 +13,13 @@ import {
 // next.config.js), built from WordPress on request so the article lists are
 // never stale. See lib/llms-txt.ts.
 //
-// Time: one build is about 12s against live WordPress (6 sequential pages of
-// 100 posts) and fetchAllPosts gives up at a 45s deadline, so the ceiling sits
-// above both and the function can still answer 503 instead of timing out.
+// Time: one build is 12-14s against live WordPress (6 sequential pages of
+// 100 posts). keploy.io/blog sits behind CloudFront, whose default origin
+// timeout is 30s, so a request must be answered well before that or the
+// visitor gets a 504 instead of the fallback. The build stops at a 25s
+// deadline (DEFAULT_DEADLINE_MS, also when WordPress hangs), and the handler
+// stops waiting at the same point even if a request ignores its abort.
+// maxDuration sits well above that, so the function itself never times out.
 // This MUST be `export const config = { maxDuration }` (see
 // pages/api/blog-lead-notify.ts): a bare `export const maxDuration` is ignored
 // for Pages Router routes.
@@ -43,13 +48,24 @@ const FULL_CACHE = "public, s-maxage=3600, stale-while-revalidate=86400";
 export function createLlmsTxtHandler(
   loadIndex: () => Promise<LlmsIndex> = () => getLlmsIndex(),
   lastGoodIndex: () => LlmsIndex | null = getLastGoodLlmsIndex,
+  responseDeadlineMs: number = DEFAULT_DEADLINE_MS,
 ) {
   return async function handler(req: NextApiRequest, res: NextApiResponse) {
     const articles = req.query.file === "articles";
     const format = articles ? formatArticlesTxt : formatLlmsTxt;
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const body = format(await loadIndex());
+      const index = await Promise.race([
+        loadIndex(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`WordPress did not answer within ${responseDeadlineMs}ms`)),
+            responseDeadlineMs,
+          );
+        }),
+      ]);
+      const body = format(index);
       // Public, identical for every visitor; keep serving the last good copy
       // while a refresh runs.
       res.setHeader("Cache-Control", FULL_CACHE);
@@ -66,6 +82,8 @@ export function createLlmsTxtHandler(
       } else {
         res.status(503).send(`llms-articles.txt is temporarily unavailable: ${e?.message || "WordPress did not answer"}\n`);
       }
+    } finally {
+      clearTimeout(timer);
     }
   };
 }
