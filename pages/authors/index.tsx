@@ -94,7 +94,11 @@ export default function Authors({
 export const getStaticProps: GetStaticProps = async ({ preview = false }) => {
   const allAuthors = await getAllAuthors();
   // An author whose only posts redirect elsewhere has no author page (it 404s).
-  const AllAuthors = { ...allAuthors, edges: withFinalPostUrls(allAuthors?.edges || []) };
+  // The slug and category are only needed for that check, so they don't ship.
+  const edges = withFinalPostUrls(allAuthors?.edges || []).map(
+    ({ node: { slug, categories, ...node } }) => ({ node })
+  );
+  const AllAuthors = { ...allAuthors, edges };
   return {
     props: { AllAuthors, preview },
     revalidate: REVALIDATE_CONTENT,

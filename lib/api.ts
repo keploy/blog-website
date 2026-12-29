@@ -335,13 +335,14 @@ export function getReviewAuthorDetailsCached(authorName: string) {
 /**
  * Slug and byline of every post. Author pages are keyed by the byline
  * (ppmaAuthorName), which WordPress cannot filter on, so they match against
- * this list. It is light enough to page through in one go and is memoized
- * because every author page needs it.
+ * this list. It is light enough to page through in one go. Only a build shares
+ * one copy between author pages: when a publish regenerates a page, a list from
+ * before the post would be cached with it for a day.
  */
 const postAuthorsMemo = createMemo<{ slug: string; ppmaAuthorName: unknown }[]>();
 
 export function getPostAuthors() {
-  return postAuthorsMemo("all", async () => {
+  const load = async () => {
     const rows: { slug: string; ppmaAuthorName: unknown }[] = [];
     let after: string | null = null;
     for (;;) {
@@ -360,7 +361,8 @@ export function getPostAuthors() {
       after = pageInfo.endCursor;
     }
     return rows;
-  });
+  };
+  return process.env.NEXT_PHASE === "phase-production-build" ? postAuthorsMemo("all", load) : load();
 }
 
 /** Full card data for the given post slugs, newest first. */
