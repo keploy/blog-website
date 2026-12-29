@@ -1061,6 +1061,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/contract-testing-vs-integration-testing</loc>
+    <lastmod>2026-12-25</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/contract-testing-vs-integration-testing-cover.webp</image:loc>
+      <image:title>Contract Testing vs. Integration Testing: Key Differences</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/copilot-vs-cursor</loc>
     <lastmod>2026-01-28</lastmod>
     <priority>0.70</priority>
