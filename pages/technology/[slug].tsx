@@ -18,7 +18,7 @@ import {
 import ContainerSlug from "../../components/containerSlug";
 import { useRef, useEffect, useMemo } from "react";
 import { useScroll, useSpringValue } from "@react-spring/web";
-import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND } from "../../lib/isr";
+import { REVALIDATE_CONTENT, REVALIDATE_ERROR, REVALIDATE_NOT_FOUND, REVALIDATE_VIDEO_RETRY } from "../../lib/isr";
 import { calculateReadingTime } from "../../utils/calculateReadingTime";
 import { AUTHOR_AVATAR_PLACEHOLDER, resolveAuthorAvatar } from "../../lib/constants";
 import dynamic from "next/dynamic";
@@ -28,6 +28,7 @@ import {
   getBreadcrumbListSchema,
   getFAQPageSchema,
   getSoftwareSourceCodeSchema,
+  getVideoObjectSchema,
   getDefinedTermSetSchema,
   SITE_URL,
 } from "../../lib/structured-data";
@@ -41,6 +42,8 @@ const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
 import { isMangledSlug, normalizeContentLinks, resolveRenamedPath } from "../../lib/normalize-content-links";
+import { hasVideoSchemaFields } from "../../lib/youtube";
+import { getPostVideos } from "../../lib/youtube-server";
 
 const postBody = ({ content, post }) => {
   const urlPattern = /https:\/\/keploy\.io\/wp\/author\/[^\/]+\//g;
@@ -53,7 +56,7 @@ const postBody = ({ content, post }) => {
   return replacedContent;
 };
 
-export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals }) {
+export default function Post({ post, posts, reviewAuthorDetails, preview, contentModals, videos }) {
   const router = useRouter();
   const { slug } = router.query;
   const morePosts = posts?.edges;
@@ -152,6 +155,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     [post?.content],
   );
   const tooltipTerms = post?.slug ? getTooltipsForSlug(post.slug) : [];
+  const schemaVideos = (videos || []).filter(hasVideoSchemaFields);
   const structuredData = [];
   if (post?.slug) {
     structuredData.push(
@@ -198,6 +202,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
         reviewerName: reviewAuthorName || undefined,
         reviewerImage: reviewAuthorImageUrl || undefined,
         reviewerDescription: reviewAuthorDescription || undefined,
+        videoCount: schemaVideos.length,
       })
     );
     const howTo = getHowToSchema(post, postUrl, safeTitle, safeDescription);
@@ -211,6 +216,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
     if (faqs.length) {
       structuredData.push(getFAQPageSchema(faqs, postUrl));
     }
+    schemaVideos.forEach((v, i) => structuredData.push(getVideoObjectSchema(v, postUrl, i)));
     for (const language of codeLanguages) {
       structuredData.push(
         getSoftwareSourceCodeSchema({ language, url: postUrl, name: `${safeTitle} — ${language} example` }),
@@ -286,6 +292,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
               authorDescription={blogWriterDescription || "An author for keploy's blog."}
               slug={slug}
               contentModals={contentModals}
+              videos={videos}
               ReviewAuthorDetails={
                 reviewAuthorDetails &&
                 reviewAuthorDetails?.length > 0 &&
@@ -396,6 +403,10 @@ export const getStaticProps: GetStaticProps = async ({
       };
     }
 
+    const { videos, retrySoon } = await getPostVideos(data.post?.content, {
+      // modifiedGmt has no offset in WPGraphQL; `modified` is site-local time.
+      modified: data.post?.modifiedGmt ? `${data.post.modifiedGmt}Z` : data.post?.modified,
+    });
     return {
       props: {
         preview,
@@ -404,8 +415,9 @@ export const getStaticProps: GetStaticProps = async ({
         posts: moreStories?.techMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slugParam),
+        videos,
       },
-      revalidate: REVALIDATE_CONTENT,
+      revalidate: retrySoon ? REVALIDATE_VIDEO_RETRY : REVALIDATE_CONTENT,
     };
   } catch (error) {
     console.error("technology/[slug] getStaticProps error:", error);

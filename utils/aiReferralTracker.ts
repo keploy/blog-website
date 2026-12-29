@@ -1,3 +1,5 @@
+import { isCategoryAllowed } from "../lib/cookie-consent";
+
 declare global {
   interface Window {
     dataLayer?: unknown[];
@@ -5,7 +7,7 @@ declare global {
 }
 
 export function trackAiReferral(): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !isCategoryAllowed("analytics")) return;
 
   // Referrer domain → AI source name
   const aiReferrerDomains: Record<string, string> = {

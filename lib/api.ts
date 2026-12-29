@@ -871,6 +871,7 @@ export async function getPostAndMorePosts(slug, preview, previewData) {
       slug
       date
       modified
+      modifiedGmt
       ppmaAuthorName
       ppmaAuthorImage
       featuredImage {

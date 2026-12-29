@@ -347,23 +347,46 @@ function SidebarAdBanner() {
 }
 
 /* ── Composed Sidebar ── */
-export default function BlogSidebar() {
+export default function BlogSidebar({
+  placement = "inline",
+}: {
+  placement?: "desktop" | "inline";
+}) {
   return (
-    <div className="w-full max-w-[260px] flex flex-col gap-5">
+    <div
+      data-testid={`blog-sidebar-${placement}`}
+      className="w-full max-w-[260px] flex flex-col gap-5"
+    >
       {/* Share */}
-      <SidebarShare />
+      <div data-testid={`sidebar-share-${placement}`}>
+        <SidebarShare />
+      </div>
 
       {/* Dashed divider */}
       <hr className="border-0 border-t-2 border-dashed border-gray-300" />
 
       {/* Ad banner */}
-      <SidebarAdBanner />
+      <div data-testid={`sidebar-ad-${placement}`}>
+        <SidebarAdBanner />
+      </div>
 
       {/* Dashed divider */}
       <hr className="border-0 border-t-2 border-dashed border-gray-300" />
 
-      {/* Newsletter + lead capture */}
-      <SubscribeNewsletter />
+      {/* Newsletter + lead capture — bounded to remaining viewport height with
+          inner vertical scroll on desktop so even viewports shorter than the
+          card keep every field, button, and disclosure reachable. */}
+      <div
+        data-testid={`sidebar-newsletter-${placement}`}
+        className="xl:overflow-y-auto px-0.5 pb-1"
+        style={
+          placement === "desktop"
+            ? { maxHeight: "calc(100vh - var(--announcement-h, 0px) - 7rem)" }
+            : undefined
+        }
+      >
+        <SubscribeNewsletter placement={placement} />
+      </div>
     </div>
   );
 }

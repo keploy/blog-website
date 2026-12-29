@@ -24,7 +24,10 @@ const test = base.extend<{ marker: string }>({
   marker: async ({}, use, testInfo) => use(markerOf(testInfo)),
   userAgent: async ({}, use, testInfo) => use(`Mozilla/5.0 (X11; Linux x86_64) ${markerOf(testInfo)}`),
 });
-test.use({ viewport: { width: 1600, height: 1000 } });
+test.use({
+  viewport: { width: 1600, height: 1000 },
+  extraHTTPHeaders: { 'x-vercel-ip-country': 'US' },
+});
 // Hermetic: the page's third parties (GA, LinkedIn, Clarity, ...) are refused. They patch History and insertRule
 // themselves, which would blur what the SDK did, and an e2e run must not report page views to their accounts.
 test.beforeEach(async ({ context, baseURL }) => {
@@ -190,8 +193,9 @@ test.describe('Keploy UI capture (strict)', () => {
     expect(bodiesOf(eventsOf(batches)).filter((body) => body !== '[MASKED]'), 'no request or response body is recorded').toEqual([]);
   });
 
-  // honorPrivacySignals: the SDK declines such a browser in init(), before it loads rrweb or patches anything, and
-  // says so once per page with a console.info line naming the signal. Judged by that cause, then by its effects.
+  // Pre-import GPC + DNT gate: KeployUICapture checks navigator/cookie privacy
+  // signals before ever fetching @keploy/capture-sdk, so the SDK chunk is never
+  // imported, nothing is patched, and nothing is posted to the ingest.
   for (const signal of ['Do Not Track', 'Global Privacy Control'] as const) {
     test(`a browser that sends ${signal} is not recorded`, async ({ page, baseURL, marker }) => {
       await recordNatives(page);
@@ -208,22 +212,10 @@ test.describe('Keploy UI capture (strict)', () => {
       page.on('console', (m) => {
         if (['warning', 'error'].includes(m.type()) && /\[keploy\]|Keploy UI capture/.test(m.text())) complaints.push(`${m.type()}: ${m.text()}`);
       });
-      // Whichever comes first: the SDK's decline line, or a post of its to the ingest (it recorded this browser).
-      const declined = page.waitForEvent('console', {
-        predicate: (m) => m.text().includes('KUI_E_CAPTURE_DECLINED'),
-        timeout: 30_000,
-      });
-      const recorded = page
-        .waitForRequest((r) => r.url() === INGEST, { timeout: 30_000 })
-        .then(() => Promise.reject(new Error(`the SDK posted to the ingest: it recorded a browser that sends ${signal}`)));
-      declined.catch(() => undefined);
-      recorded.catch(() => undefined);
-      await page.goto(`${baseURL}/technology`);
-      const message = await Promise.race([declined, recorded]);
-      expect(message.type(), 'the SDK says it declined, as information').toBe('info');
-      expect(message.text(), 'naming the signal it honoured').toContain(`the browser sent ${signal}`);
+      await page.goto(`${baseURL}/technology`, { waitUntil: 'load' });
       await openPost(page, page.locator('a[href*="/technology/"]').first());
-      // The page's own call, after the decline, goes out as it would without the SDK.
+      await page.waitForTimeout(3500);
+      // The page's own call goes out as it would without the SDK.
       const status = await page.evaluate(async (url) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, PROBE);
       expect(status).toBe(200);
       expect(await patchedNatives(page), 'fetch, XMLHttpRequest, History and rrweb\'s hooks untouched').toEqual([]);

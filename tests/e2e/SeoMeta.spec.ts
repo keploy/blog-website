@@ -168,8 +168,15 @@ test.describe('SEO and Meta Tags Configuration', () => {
     });
 
     test('AI referral tracker should push event to dataLayer on UTM-attributed landing', async ({ page, baseURL }) => {
+        const own = new Set([new URL(baseURL!).hostname, 'localhost', '127.0.0.1']);
+        await page.route(
+            (url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && !own.has(url.hostname),
+            (route) => route.abort(),
+        );
+        await page.setExtraHTTPHeaders({ 'x-vercel-ip-country': 'US' });
         await page.goto(`${baseURL!}/?utm_source=chatgpt`);
 
+        expect(await page.evaluate(() => document.cookie)).toContain('keploy_consent_mode=opt_out');
         await page.waitForFunction(() => {
             const dl = (window as any).dataLayer || [];
             return dl.some((e: any) =>
@@ -177,5 +184,33 @@ test.describe('SEO and Meta Tags Configuration', () => {
                 e?.event === 'ai_referral'
             );
         }, { timeout: 10000 });
+    });
+
+    test('AI referral tracker should not push event to dataLayer when opted out of analytics', async ({ page, context, baseURL }) => {
+        const own = new Set([new URL(baseURL!).hostname, 'localhost', '127.0.0.1']);
+        await page.route(
+            (url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && !own.has(url.hostname),
+            (route) => route.abort(),
+        );
+        await context.addCookies([
+            {
+                name: 'keploy_consent_choice',
+                value: 'v1:a0m0f0',
+                url: baseURL!,
+            },
+        ]);
+        await page.setExtraHTTPHeaders({ 'x-vercel-ip-country': 'DE' });
+        await page.goto(`${baseURL!}/?utm_source=chatgpt`, { waitUntil: 'load' });
+        expect(await page.evaluate(() => document.cookie)).toContain('keploy_consent_mode=opt_out');
+        await page.waitForTimeout(1500);
+
+        const hasAiReferral = await page.evaluate(() => {
+            const dl = (window as any).dataLayer || [];
+            return dl.some((e: any) =>
+                (e?.[0] === 'event' && e?.[1] === 'ai_referral') ||
+                e?.event === 'ai_referral'
+            );
+        });
+        expect(hasAiReferral).toBe(false);
     });
 });

@@ -5,6 +5,7 @@ import Footer from "./footer";
 import Meta from "./meta";
 import Script from "next/script";
 import ScrollToTop from "./ScrollToTop";
+import { useAdsAllowed, useCategoryConsent } from "../hooks/useCookieConsent";
 
 export default function Layout({
   preview,
@@ -27,6 +28,24 @@ export default function Layout({
   ogType?: "article" | "website";
   publishedDate?: string;
 }) {
+  const analyticsAllowed = useCategoryConsent("analytics");
+  const marketingAllowed = useAdsAllowed();
+  const functionalAllowed = useCategoryConsent("functional");
+
+  useEffect(() => {
+    if (!analyticsAllowed || typeof window === "undefined") return;
+    const gtagFn = (window as Window & { gtag?: (...args: unknown[]) => void }).gtag;
+    if (typeof gtagFn === "function") {
+      const adState = marketingAllowed ? "granted" : "denied";
+      gtagFn("consent", "update", {
+        analytics_storage: "granted",
+        ad_storage: adState,
+        ad_user_data: adState,
+        ad_personalization: adState,
+      });
+    }
+  }, [analyticsAllowed, marketingAllowed]);
+
   // Load Clarity only after the first user interaction (not on page load) — it's
   // a heavy session-recording script, so keep it off the initial load path.
   const [interacted, setInteracted] = useState(false);
@@ -67,26 +86,40 @@ export default function Layout({
            with LCP. Clarity loads on first interaction; Apollo + SWG stay
            lazyOnload. */}
 
-      <Script
-        id="gtag-loader"
-        src="https://www.googletagmanager.com/gtag/js?id=G-GYS09X6KHS"
-        strategy="afterInteractive"
-      />
-      <Script
-        id="google-ga"
-        strategy="afterInteractive"
-        dangerouslySetInnerHTML={{
-          __html: `
+      {analyticsAllowed && (
+        <>
+          <Script
+            id="google-ga"
+            strategy="afterInteractive"
+            dangerouslySetInnerHTML={{
+              __html: `
           window.dataLayer = window.dataLayer || [];
           function gtag(){dataLayer.push(arguments);}
+          window.gtag = gtag;
+          gtag('consent', 'default', {
+            analytics_storage: 'granted',
+            ad_storage: '${marketingAllowed ? "granted" : "denied"}',
+            ad_user_data: '${marketingAllowed ? "granted" : "denied"}',
+            ad_personalization: '${marketingAllowed ? "granted" : "denied"}'
+          });
           gtag('js', new Date());
-          gtag('config', 'G-GYS09X6KHS');
+          gtag('config', 'G-GYS09X6KHS', {
+            allow_google_signals: ${marketingAllowed ? "true" : "false"},
+            allow_ad_personalization_signals: ${marketingAllowed ? "true" : "false"}
+          });
         `,
-        }}
-      />
+            }}
+          />
+          <Script
+            id="gtag-loader"
+            src="https://www.googletagmanager.com/gtag/js?id=G-GYS09X6KHS"
+            strategy="afterInteractive"
+          />
+        </>
+      )}
 
-      {/* Microsoft Clarity — mounted only after the first user interaction. */}
-      {interacted && (
+      {/* Microsoft Clarity — mounted only after analytics consent and first user interaction. */}
+      {analyticsAllowed && interacted && (
         <Script
           id="msclarity"
           strategy="afterInteractive"
@@ -102,17 +135,19 @@ export default function Layout({
         />
       )}
 
-      {/* Google News SWG (Subscribe with Google) — lazyOnload, non-critical. */}
-      <Script
-        id="swg-basic"
-        src="https://news.google.com/swg/js/v1/swg-basic.js"
-        strategy="lazyOnload"
-      />
-      <Script
-        id="publisher"
-        strategy="lazyOnload"
-        dangerouslySetInnerHTML={{
-          __html: `
+      {/* Google News SWG (Subscribe with Google) — gated on functional consent. */}
+      {functionalAllowed && (
+        <>
+          <Script
+            id="swg-basic"
+            src="https://news.google.com/swg/js/v1/swg-basic.js"
+            strategy="lazyOnload"
+          />
+          <Script
+            id="publisher"
+            strategy="lazyOnload"
+            dangerouslySetInnerHTML={{
+              __html: `
               (self.SWG_BASIC = self.SWG_BASIC || []).push( basicSubscriptions => {
                   basicSubscriptions.init({
                     type: "NewsArticle",
@@ -122,15 +157,18 @@ export default function Layout({
                   });
                 });
             `,
-        }}
-      />
+            }}
+          />
+        </>
+      )}
 
-      {/* Apollo Tracking Script — lazyOnload */}
-      <Script
-        id="apollo-tracker"
-        strategy="lazyOnload"
-        dangerouslySetInnerHTML={{
-          __html: `
+      {/* Apollo Tracking Script — gated on marketing consent. */}
+      {marketingAllowed && (
+        <Script
+          id="apollo-tracker"
+          strategy="lazyOnload"
+          dangerouslySetInnerHTML={{
+            __html: `
             function initApollo() {
               var n = Math.random().toString(36).substring(7);
               var o = document.createElement("script");
@@ -144,8 +182,9 @@ export default function Layout({
             }
             initApollo();
           `,
-        }}
-      />
+          }}
+        />
+      )}
     </>
   );
 }

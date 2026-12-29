@@ -340,6 +340,16 @@ const blogRedirects = [
     destination: '/community/cypress-vs-selenium-which-testing-tool-is-right-for-you',
     permanent: true,
   },
+  {
+    source: '/community/code-quality-with-automated-tools',
+    destination: '/community/static-code-analysis',
+    permanent: true,
+  },
+  {
+    source: '/technology/code-quality-with-automated-tools',
+    destination: '/community/static-code-analysis',
+    permanent: true,
+  },
 ]
 
 module.exports = { blogRedirects }

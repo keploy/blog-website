@@ -1,10 +1,4 @@
 export default function PostTitle({ children }: { children: string }) {
-  function toTitleCase(str: string) {
-    return str
-      .toLowerCase()
-      .replace(/\b\w/g, (word) => word.toUpperCase());
-  }
-  const finalString = toTitleCase(children);
   return (
     <h1
       style={{
@@ -17,7 +11,7 @@ export default function PostTitle({ children }: { children: string }) {
         margin: "0.5rem 0 1.25rem 0",
       }}
     >
-      {finalString}
+      {children}
     </h1>
   );
 }

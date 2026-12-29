@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import styles from "./subscribe-newsletter.module.css";
 import { newsLetterSubscriptionUrl } from '../services/constants'
@@ -51,7 +51,15 @@ export const subscribeMutation = (formData: { fullName: string, email: string, c
 };
 
 
-export default function SubscribeNewsletter(props: { isSmallScreen?: boolean }) {
+export default function SubscribeNewsletter(props: {
+  isSmallScreen?: boolean;
+  placement?: "desktop" | "inline";
+}) {
+  const placement = props.placement ?? "inline";
+  const idPrefix = useId();
+  const fullNameId = `${idPrefix}-fullname`;
+  const emailId = `${idPrefix}-email`;
+  const companyId = `${idPrefix}-company`;
   const router = useRouter();
   const myComponent = useRef<HTMLDivElement>(null);
   const [isVisible, setVisible] = useState<boolean>(true);
@@ -177,8 +185,12 @@ export default function SubscribeNewsletter(props: { isSmallScreen?: boolean }) 
     return Boolean(!email || !fullName || !companyName || submitting)
   }
   return (
-    <div className="flex flex-col">
-      <div className="overflow-x-hidden mt-2 shadow-md rounded-lg border-b-primary-300 border-b-2 py-6 px-4 sticky ml-0 sm:ml-10 md:ml-0  w-full" ref={myComponent}>
+    <div className="flex flex-col w-full">
+      <div
+        data-testid={`newsletter-card-${placement}`}
+        className="overflow-x-clip bg-white mt-1 shadow-md rounded-lg border-b-primary-300 border-b-2 py-5 px-4 xl:py-4 w-full"
+        ref={myComponent}
+      >
         <div
           className={`${isVisible ? styles["slide-in"] : "translate-x-full opacity-0"
             }`}
@@ -196,11 +208,11 @@ export default function SubscribeNewsletter(props: { isSmallScreen?: boolean }) 
             </div>
           ) : (
           <div className={"flex flex-col gap-y-2"}>
-            <p className="text-sm text-black pb-2 text-center">
+            <p className="text-sm text-black pb-1 text-center">
               To get the latest blogs and updates straight to your inbox.
             </p>
             <form
-              className="flex flex-col gap-y-4 text-sm"
+              className="flex flex-col gap-y-3 xl:[@media(pointer:fine)]:gap-y-2.5 text-sm"
               onSubmit={submitHandler}
               onFocusCapture={() => setCaptchaActive(true)}
             >
@@ -216,25 +228,43 @@ export default function SubscribeNewsletter(props: { isSmallScreen?: boolean }) 
                 onChange={(e) => setCompanyWebsite(e.target.value)}
                 style={{ position: "absolute", left: "-9999px", width: 1, height: 1, opacity: 0 }}
               />
+              <label htmlFor={fullNameId} className="sr-only">
+                Full Name
+              </label>
               <input
+                id={fullNameId}
+                name="name"
                 type="text"
-                className="rounded px-4 py-2 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                autoComplete="name"
+                className="w-full rounded px-3 py-2.5 min-h-[44px] text-base xl:[@media(pointer:fine)]:min-h-0 xl:[@media(pointer:fine)]:py-1.5 xl:[@media(pointer:fine)]:text-sm border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 style={{ animation: "autowrite 2s steps(30) infinite" }}
                 placeholder="Full Name"
               />
+              <label htmlFor={emailId} className="sr-only">
+                Email
+              </label>
               <input
+                id={emailId}
+                name="email"
                 type="email"
-                className="rounded px-4 py-2 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                autoComplete="email"
+                className="w-full rounded px-3 py-2.5 min-h-[44px] text-base xl:[@media(pointer:fine)]:min-h-0 xl:[@media(pointer:fine)]:py-1.5 xl:[@media(pointer:fine)]:text-sm border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 style={{ animation: "autowrite 20s steps(30) infinite" }}
                 placeholder="Email"
               />
+              <label htmlFor={companyId} className="sr-only">
+                Company Name
+              </label>
               <input
+                id={companyId}
+                name="organization"
                 type="text"
-                className="rounded px-4 py-2 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                autoComplete="organization"
+                className="w-full rounded px-3 py-2.5 min-h-[44px] text-base xl:[@media(pointer:fine)]:min-h-0 xl:[@media(pointer:fine)]:py-1.5 xl:[@media(pointer:fine)]:text-sm border border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
                 style={{ animation: "autowrite 2s steps(30) infinite" }}
@@ -242,7 +272,7 @@ export default function SubscribeNewsletter(props: { isSmallScreen?: boolean }) 
               />
               <div>
                 <button
-                  className={`btn text-secondary-300 w-full mb-4 sm:mb-0 px-2 py-1 rounded font-bold border-1 border-transparent text-white shadow mt-2 ${isSubscribeDisabled() ? "bg-primary-300 opacity-50 cursor-not-allowed" : "hover:brightness-95 hover:text-white"}`}
+                  className={`btn text-secondary-300 w-full px-3 py-2.5 min-h-[44px] xl:[@media(pointer:fine)]:min-h-0 xl:[@media(pointer:fine)]:py-1.5 rounded font-bold border-1 border-transparent text-white shadow mt-1 ${isSubscribeDisabled() ? "bg-primary-300 opacity-50 cursor-not-allowed" : "hover:brightness-95 hover:text-white"}`}
                   // Active state uses the ad-banner orange (#ED5D0F). Inline style
                   // so it reliably overrides the .btn/bg utility classes.
                   style={isSubscribeDisabled() ? undefined : { backgroundColor: "#ED5D0F" }}
@@ -254,7 +284,7 @@ export default function SubscribeNewsletter(props: { isSmallScreen?: boolean }) 
 
               </div>
             </form>
-            <span className="text-xs mt-2 border-none mb-2 text-center block">
+            <span className="text-xs mt-1 border-none text-center block">
               *<strong>We won&#39;t spam you</strong> only one Email every month.
             </span>
             <RecaptchaAttribution />
