@@ -1,41 +1,36 @@
 "use client";
 
 import { SpringValue, animated } from "@react-spring/web";
-import { useState, useEffect } from "react";
 import { useRouter } from "next/router";
 import { cn } from "../lib/utils/utils";
-import FloatingNavbar from "./navbar/FloatingNavbar";
+import { useHeaderScroll } from "../hooks/useHeaderScroll";
+import Navbar from "./navbar/Navbar";
 
 export default function Header({
   readProgress,
 }: {
   readProgress?: SpringValue<number>;
 }) {
-  const [scrolled, setScrolled] = useState(false);
+  const scrolled = useHeaderScroll();
   const router = useRouter();
   const isBlogReadingPage =
     router.pathname === "/technology/[slug]" ||
     router.pathname === "/community/[slug]";
 
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 0);
-    };
-
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
   return (
-    <div className="h-28 md:h-32 border-b border-gray-200/50">
+    <div className="h-28 md:h-32">
       <header
         className={cn(
-          "fixed left-0 right-0 z-30 w-full transition duration-300 ease-in-out border-none bg-transparent",
-          isBlogReadingPage && "bg-white"
+          // Same wrapper as the landing navbar (fixed, fills in on scroll; z-30 kept for the blog's own overlays), in
+          // landing's DM Sans with tight tracking.
+          "fixed left-0 right-0 z-30 w-full tracking-[-0.01em] antialiased transition-colors duration-300 border-none",
+          // landing's bg-background is hsl(0 0% 97%); the blog's token is white.
+          isBlogReadingPage || scrolled ? "bg-[hsl(0_0%_97%)] ease-in-out" : "bg-transparent",
+          scrolled && !readProgress && "shadow-sm"
         )}
-        style={{ top: "var(--announcement-h, 0px)" }}
+        style={{ top: "var(--announcement-h, 0px)", fontFamily: "var(--font-dm-sans), sans-serif" }}
       >
-        <FloatingNavbar isBlogReadingPage={isBlogReadingPage} />
+        <Navbar />
         {readProgress && (
           <div className="relative h-1">
             <animated.div

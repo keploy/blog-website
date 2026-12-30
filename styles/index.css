@@ -543,3 +543,27 @@ td {
 .grecaptcha-badge {
   visibility: hidden;
 }
+
+/* Card border used by the navbar's menus; copied from the landing site's style.css. */
+.gradient-border {
+  position: relative;
+  border-radius: 1rem;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.gradient-border::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 2px;
+  border-radius: 1rem;
+  background: linear-gradient(to right, #FF7A0C, rgba(255, 167, 79, 0.36));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: -1;
+}

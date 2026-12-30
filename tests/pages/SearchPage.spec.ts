@@ -18,7 +18,7 @@ test.describe('Search Page - Component Availability', () => {
   });
 
   test('should not depend on header logo rendering on search layout', async ({ page }) => {
-    const headerLogo = page.locator('header img[alt="Keploy Logo"]');
+    const headerLogo = page.locator('header a[aria-label="Keploy home"] svg');
     await expect(headerLogo).toHaveCount(0);
   });
 
