@@ -68,3 +68,14 @@ test("re-picking the same key does not reset an already-fired impression", () =>
   assert.equal(hasFiredImpression(), true);
   assert.equal(claimImpression(), false);
 });
+
+test("the next page never shows the banner that was just shown", () => {
+  for (const rand of [0, 0.3, 0.6, 0.99]) {
+    let previous = pickBannerForPage(`/start-${rand}`, () => rand).id;
+    for (let i = 0; i < 10; i++) {
+      const next = pickBannerForPage(`/post-${rand}-${i}`, () => rand).id;
+      assert.notEqual(next, previous);
+      previous = next;
+    }
+  }
+});

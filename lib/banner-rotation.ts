@@ -17,16 +17,24 @@ export type Banner = {
   btnBg: string;
   btnText: string;
   btnCenter: string;
+  /** Button label drawn over the artwork's empty bottom band. */
+  cta: string;
+  /** Alt text: the words painted in the artwork, so screen readers get them too. */
+  alt: string;
 };
+
 
 // Random rotation for aggregate per-banner CTR — NOT a per-user/per-session A/B
 // test. A reader can see different banners on consecutive articles; the pick is
-// per page view, so don't read the dashboard as an A/B conclusion about users.
+// per page view (never the one just shown), so don't read the dashboard as an
+// A/B conclusion about users.
 export const AD_BANNERS: Banner[] = [
-  { id: "banner_1", src: "https://keploy-devrel.s3.us-west-2.amazonaws.com/landing/banner1.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%" },
-  { id: "banner_2", src: "https://keploy-devrel.s3.us-west-2.amazonaws.com/landing/banner2.webp", btnBg: "#ffffff", btnText: "#ED5D0F", btnCenter: "88.5%" },
-  { id: "banner_3", src: "https://keploy-devrel.s3.us-west-2.amazonaws.com/landing/banner3.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%" },
-  { id: "banner_4", src: "https://keploy-devrel.s3.us-west-2.amazonaws.com/landing/banner4.webp", btnBg: "#16324F", btnText: "#ffffff", btnCenter: "88.5%" },
+  // Sales banners (Dec 2026); they replaced the four S3 stats banners. Served from public/images/banners; plain <img> skips basePath, so "/blog" is spelled out.
+  { id: "banner_6", src: "/blog/images/banners/banner6.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Automate my tests →", alt: "Your competitors stopped writing tests by hand. Have you?" },
+  { id: "banner_9", src: "/blog/images/banners/banner9.webp", btnBg: "#ffffff", btnText: "#ED5D0F", btnCenter: "88.5%", cta: "Start free →", alt: "Ship on Friday. Sleep on Friday. Tests from real traffic, zero code." },
+  { id: "banner_11", src: "/blog/images/banners/banner11.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch my bugs →", alt: "Bugs hate this bunny. Catch them before your users do." },
+  { id: "banner_12", src: "/blog/images/banners/banner12.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch up →", alt: "Everyone's shipping faster. Except you?" },
+  { id: "banner_27", src: "/blog/images/banners/banner27.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Start recording free →", alt: "Stop writing tests by hand. Record them. Real traffic in, tests and mocks out. 300M+ mocks generated. Free." },
 ];
 
 // Module-scoped mutable state. Safe ONLY because the sidebar is imported with
@@ -37,14 +45,37 @@ let pageKey: string | null = null;
 let picked: Banner | null = null;
 let impressionFired = false;
 
+// Remembers the last banner in this tab so a refresh never shows it again.
+// Holds only a banner id, and the browser drops it when the tab closes.
+const LAST_BANNER_KEY = "keploy_blog_last_banner";
+
+function readLastBannerId(): string | null {
+  try {
+    return window.sessionStorage.getItem(LAST_BANNER_KEY);
+  } catch {
+    return picked?.id ?? null; // storage blocked: still no repeat between posts
+  }
+}
+
+function saveLastBannerId(id: string): void {
+  try {
+    window.sessionStorage.setItem(LAST_BANNER_KEY, id);
+  } catch {
+    // Storage blocked: a refresh may repeat a banner, nothing else changes.
+  }
+}
+
 // Pick the banner for this page view. Idempotent per key: the first caller picks
 // and re-arms the impression latch; every later caller for the SAME key (the
 // second sidebar instance, an effect re-run) gets the identical banner. A new
-// key (SPA nav to another post) re-picks and re-arms.
+// key (SPA nav to another post) re-picks, never the banner just shown, and re-arms.
 export function pickBannerForPage(key: string, rand: () => number = Math.random): Banner {
   if (pageKey !== key || !picked) {
     pageKey = key;
-    picked = AD_BANNERS[Math.floor(rand() * AD_BANNERS.length)];
+    const lastId = readLastBannerId();
+    const choices = AD_BANNERS.filter((b) => b.id !== lastId);
+    picked = choices[Math.floor(rand() * choices.length)];
+    saveLastBannerId(picked.id);
     impressionFired = false;
   }
   return picked;
