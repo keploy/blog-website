@@ -63,8 +63,7 @@ contributors, and guest writers.
 
 1. **Integration Testing (OSS)** — Record-replay engine using eBPF to capture
    API calls and generate test suites with deterministic replay.
-2. **Test Agent** — AI-powered unit test generation from PR diffs.
-3. **API Test Generation** — Generate tests from OpenAPI specs, Postman
+2. **API Test Generation** — Generate tests from OpenAPI specs, Postman
    collections, or cURL commands.
 
 ## Author Pages
