@@ -1,6 +1,21 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { sanitizeStringForURL } from "../utils/sanitizeStringForUrl";
+import { APP_SIGNIN_URL } from "../lib/constants";
+
+function TocCta() {
+  return (
+    <a
+      href={APP_SIGNIN_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="toc-cta"
+      className="mx-auto mt-4 flex w-fit items-center justify-center rounded-lg bg-black px-5 py-2.5 text-base font-semibold text-white transition-colors hover:bg-neutral-800"
+    >
+      Get started for free
+    </a>
+  );
+}
 
 /* ── Custom tooltip for truncated TOC items ── */
 function TocTooltip({ text, children }: { text: string; children: React.ReactNode }) {
@@ -147,6 +162,9 @@ export default function TOC({ headings, isList, setIsList }) {
                 );
               })}
             </div>
+            <div className="border-t border-gray-200 px-3 pb-3">
+              <TocCta />
+            </div>
           </div>
         )}
       </div>
@@ -247,6 +265,8 @@ export default function TOC({ headings, isList, setIsList }) {
           </div>
         </nav>
       )}
+      {/* Outside tocRef: its height decides when the ToC collapses to a select. */}
+      <TocCta />
     </div>
   );
 }

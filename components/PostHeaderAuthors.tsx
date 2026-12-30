@@ -186,12 +186,14 @@ const PostHeaderAuthors = ({
   blogreviewer,
   timetoRead,
   date,
+  modified,
   tags,
 }: {
   blogwriter: { name: string; ImageUrl: string; description: string }[];
   blogreviewer: { name: string; ImageUrl: string; description: string }[];
   timetoRead: number;
   date: string;
+  modified?: string;
   tags?: { edges: { node: { name: string } }[] };
 }) => {
   const sameAuthor =
@@ -207,6 +209,9 @@ const PostHeaderAuthors = ({
 
   reviewerDismissRef.current = reviewer.dismiss;
   writerDismissRef.current = writer.dismiss;
+
+  // WordPress stamps `modified` on publish too, so only a later day is an update.
+  const isUpdated = Boolean(modified) && modified.slice(0, 10) > date.slice(0, 10);
 
   const tagList = tags?.edges?.slice(0, 4) || [];
 
@@ -322,7 +327,9 @@ const PostHeaderAuthors = ({
           <div className="flex items-center gap-4 mt-0.5 flex-wrap">
             <span className="flex items-center gap-1.5 text-xs sm:text-sm text-gray-500">
               <CalendarIcon />
-              <span>{formatPostDate(date)}</span>
+              <span title={isUpdated ? `Published ${formatPostDate(date)}` : undefined}>
+                {isUpdated ? `Last updated ${formatPostDate(modified)}` : formatPostDate(date)}
+              </span>
             </span>
             <span className="flex items-center gap-1.5 text-xs sm:text-sm text-gray-500">
               <ClockIcon />

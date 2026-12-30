@@ -19,7 +19,7 @@ type AiTool = {
   href: (encodedPrompt: string) => string;
 };
 
-const AI_TOOLS: AiTool[] = [
+export const AI_TOOLS: AiTool[] = [
   {
     label: "ChatGPT",
     iconUrl: `${ICON_BASE}/chatgpt.webp`,
@@ -50,7 +50,8 @@ const AI_TOOLS: AiTool[] = [
   },
 ];
 
-export default function SummarizeWithAI() {
+/** URL-encoded "read and summarize this post" prompt for the current page. */
+export function useSummarizePrompt(): string {
   const router = useRouter();
 
   // Public URL of the post the reader is on (strip hash + query). router.asPath
@@ -61,11 +62,15 @@ export default function SummarizeWithAI() {
   // Single-line, plain-text prompt (no newlines / em-dashes / numbered lists):
   // long or structured queries make Google's AI Mode fall back to a plain
   // search, so keep it to one natural sentence that works across all five tools.
-  const encodedPrompt = encodeURIComponent(
+  return encodeURIComponent(
     `Read and summarize the content at ${postUrl} and extract the key expert-level insights. ` +
       `Give a clear, structured overview of the main points, takeaways, and any steps or code it covers. ` +
       `Cite ${postUrl} as the source and follow the internal links within the article for additional context.`,
   );
+}
+
+export default function SummarizeWithAI() {
+  const encodedPrompt = useSummarizePrompt();
 
   return (
     <div

@@ -266,6 +266,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
                 title={post?.title || "Loading..."}
                 coverImage={post?.featuredImage}
                 date={post?.date || ""}
+                modified={post?.modified}
                 author={post?.ppmaAuthorName || ""}
                 categories={post?.categories || []}
                 BlogWriter={blogwriter}

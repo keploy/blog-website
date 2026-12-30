@@ -9,6 +9,7 @@ export default function PostHeader({
   title,
   coverImage,
   date,
+  modified,
   author,
   categories,
   BlogWriter,
@@ -39,6 +40,7 @@ export default function PostHeader({
             blogreviewer={BlogReviewer}
             timetoRead={TimeToRead}
             date={date}
+            modified={modified}
             tags={tags}
           />
 
