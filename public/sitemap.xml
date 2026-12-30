@@ -2754,6 +2754,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/rest-api-testing</loc>
+    <lastmod>2026-12-24</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/rest-api-testing-cover.webp</image:loc>
+      <image:title>REST API testing: expected status codes for GET, POST, PUT, PATCH and DELETE</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/rest-assured-alternatives-for-api-testing</loc>
     <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
