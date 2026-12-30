@@ -25,56 +25,32 @@ test.describe('Footer Component', () => {
     await expect(logoLink).toHaveAttribute('href', /keploy\.io/);
   });
 
-  test('should display "Solutions" section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const solutionsHeading = footer.locator('text=Solutions');
-    await expect(solutionsHeading).toBeVisible();
+  test('should display every landing footer column', async ({ page }) => {
+    const footer = page.getByTestId('site-footer');
+    for (const name of ['Products', 'Solutions', 'Learn', 'Documentation', 'Resources', 'Company', 'Compare Pages', 'Stack Testing', 'Changelog']) {
+      await expect(footer.getByRole('heading', { name, exact: true })).toBeVisible();
+    }
   });
 
-  test('should display "Developers" section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const developersHeading = footer.locator('text=Developers');
-    await expect(developersHeading).toBeVisible();
+  test('landing links should be absolute, not under the /blog basePath', async ({ page }) => {
+    const footer = page.getByTestId('site-footer');
+    await expect(footer.getByRole('link', { name: 'API Testing', exact: true })).toHaveAttribute('href', 'https://keploy.io/api-testing');
+    await expect(footer.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', 'https://keploy.io/legal/privacy-policy');
+    await expect(footer.locator('a[href^="/"]')).toHaveCount(0);
   });
 
-  test('should display "Resources" section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const resourcesHeading = footer.locator('text=Resources');
-    await expect(resourcesHeading).toBeVisible();
+  test('should keep the cookie and privacy controls', async ({ page }) => {
+    await expect(page.getByTestId('footer-cookie-settings')).toBeVisible();
+    await expect(page.getByTestId('footer-do-not-sell-share')).toBeVisible();
   });
 
-  test('should display "Company" section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const companyHeading = footer.locator('text=Company');
-    await expect(companyHeading).toBeVisible();
-  });
-
-  test('should have working links in Solutions section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const apiTestingLink = footer.locator('a:has-text("API Testing")');
-    await expect(apiTestingLink).toBeVisible();
-    await expect(apiTestingLink).toHaveAttribute('href', /api-testing/);
-  });
-
-  test('should have working links in Developers section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const docsLink = footer.locator('a:has-text("Documentation")');
-    await expect(docsLink).toBeVisible();
-    await expect(docsLink).toHaveAttribute('href', /docs/);
-  });
-
-  test('should have working links in Resources section', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const techBlogLink = footer.locator('a:has-text("Tech Blog")');
-    await expect(techBlogLink).toBeVisible();
-    await expect(techBlogLink).toHaveAttribute('href', /technology/);
-  });
-
-  test('should have Community Blog link', async ({ page }) => {
-    const footer = page.locator('[data-testid="site-footer"]');
-    const communityBlogLink = footer.locator('a:has-text("Community Blog")').first();
-    await expect(communityBlogLink).toBeVisible();
-    await expect(communityBlogLink).toHaveAttribute('href', /community/);
+  test('should line up the legal links with the contact lines', async ({ page }) => {
+    const footer = page.getByTestId('site-footer');
+    const top = async (locator: ReturnType<typeof footer.getByText>) => (await locator.boundingBox())!.y;
+    const address = await top(footer.getByText('850 New Burton Road'));
+    const privacy = await top(footer.getByRole('link', { name: 'Privacy Policy' }));
+    expect(Math.abs(address - privacy)).toBeLessThan(4);
+    await expect(footer.getByText(/© 20\d\d Keploy Inc/)).toBeVisible();
   });
 
   test('should display Twitter/X social link', async ({ page }) => {
