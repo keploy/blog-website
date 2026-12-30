@@ -22,6 +22,7 @@ node instead of duplicates:
 | WebSite | `…#website` |
 | SoftwareApplication | `…#software` |
 | Author (per person) | `…/authors/{slug}#person` |
+| Post video | `{post url}#video`, then `#video-2`, `#video-3`… |
 
 ---
 
@@ -67,6 +68,7 @@ Emitted on `/technology/{slug}` and `/community/{slug}` only when the post conte
 | `FAQPage`, `Question`, `Answer` | Explicit in-post FAQ marker yields ≥2 clean Q/A pairs | `getFAQPageSchema` |
 | `SoftwareSourceCode`, `WebPage` | One node per code language detected in post HTML | `getSoftwareSourceCodeSchema` |
 | `DefinedTermSet`, `DefinedTerm` | Post has keyword-glossary tooltip terms | `getDefinedTermSetSchema` |
+| `VideoObject`, `Organization`, `WebPage` | Post contains a YouTube embed and the YouTube Data API returned its metadata (`lib/youtube.ts`); one node per video, linked from the article via `video` | `getVideoObjectSchema` |
 | `SpeakableSpecification` | Speakable selectors provided | `getBlogPostingSchema` (inline) |
 
 ---
@@ -85,6 +87,7 @@ Emitted on `/technology/{slug}` and `/community/{slug}` only when the post conte
 | `getSoftwareSourceCodeSchema()` | `SoftwareSourceCode`, `WebPage` | article pages (conditional) |
 | `getDefinedTermSetSchema()` | `DefinedTermSet`, `DefinedTerm` | article pages (conditional) |
 | `getHowToSchema()` | `HowTo`, `HowToStep`, `HowToTool`, `WebPage`, `ImageObject` | article pages (conditional) |
+| `getVideoObjectSchema()` | `VideoObject`, `Organization`, `WebPage` | article pages (conditional) |
 | `getItemListSchema()` | `ItemList`, `ListItem`, `ImageObject` | `/authors/{slug}` (conditional) |
 | `getCollectionPageSchema()` | `CollectionPage`, `ItemList`, `ListItem`, `ImageObject`, `Blog` | home + all archive/directory pages |
 | `getPersonSchema()` | `Person`, `Occupation` | `/authors/{slug}` |
@@ -101,8 +104,11 @@ Emitted on `/technology/{slug}` and `/community/{slug}` only when the post conte
 | `getSearchResultsPageSchema()` | `SearchResultsPage`, `WebSite` | Search pages are `noindex`, so the markup is never processed — dead markup removed (round-1 review #8). |
 
 Also not emitted at all (no builder), by design — see PR #411 "Not emitted":
-`HowToSection`, `HowToTip`, `HowToSupply`, `Clip`, `Dataset`, `VideoObject`,
-`Rating`, `AggregateRating`.
+`HowToSection`, `HowToTip`, `HowToSupply`, `Clip`, `Dataset`, `Rating`,
+`AggregateRating`. (`VideoObject` was on this list because a bare WP `<iframe>`
+has no `name`/`thumbnailUrl`/`uploadDate`; it is now emitted for YouTube
+embeds whose metadata comes from the YouTube Data API, which supplies all three,
+and `validate:schema` fails on a `VideoObject` missing any of them.)
 
 ---
 

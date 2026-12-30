@@ -137,18 +137,24 @@ function withMockBrowser<T>(
 }
 
 describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent", () => {
-  it("T1: NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS fails closed to EEA_UK_CH on unset, empty, or invalid; activates global opt_out ONLY on NONE", async () => {
+  it("T1: NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS defaults to NONE (global opt_out) on unset/empty/NONE, honors explicit EEA_UK_CH, and fails closed to EEA_UK_CH on invalid values", async () => {
     assert.equal(typeof consent.resolveCookieOptInRegions, "function", "resolveCookieOptInRegions must exist");
     const prev = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     try {
       delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
-      assert.equal(consent.resolveConsentMode(undefined), "opt_in");
+      assert.equal(consent.resolveCookieOptInRegions(), "NONE");
+      assert.equal(consent.resolveConsentMode("DE"), "opt_out");
+      assert.equal(consent.resolveConsentMode(undefined), "opt_out");
+
+      const defaultDeReq = new NextRequest("https://keploy.io/blog", {
+        headers: { "x-vercel-ip-country": "DE" },
+      });
+      const defaultDeRes = await middleware(defaultDeReq);
+      assert.equal(defaultDeRes.cookies.get(consent.CONSENT_MODE_COOKIE)?.value, "opt_out");
 
       process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "";
-      assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
-      assert.equal(consent.resolveConsentMode("DE"), "opt_in");
+      assert.equal(consent.resolveCookieOptInRegions(), "NONE");
+      assert.equal(consent.resolveConsentMode("DE"), "opt_out");
 
       process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "INVALID";
       assert.equal(consent.resolveCookieOptInRegions(), "EEA_UK_CH");
@@ -980,8 +986,16 @@ describe("PR 4 default-on tracking, GPC/DNT, DNSS bit-merge & blog-mql consent",
       assert.equal(body4.gpc, false);
       assert.equal(body4.dnt, true);
 
-      // Indices 4..7: unset, "", "INVALID", "EEA_UK_CH" -> fail closed (marketingConsent: false).
-      for (const idx of [4, 5, 6, 7]) {
+      // Indices 4..5: unset and "" default to NONE (global default-on -> marketingConsent: true).
+      for (const idx of [4, 5]) {
+        const b = JSON.parse(String(captured[idx].init?.body));
+        assert.equal(b.marketingConsent, true);
+        assert.equal(b.consentSource, "default");
+        assert.equal(b.gpc, false);
+        assert.equal(b.dnt, false);
+      }
+      // Indices 6..7: "INVALID" and explicit "EEA_UK_CH" -> opt-in (marketingConsent: false).
+      for (const idx of [6, 7]) {
         const b = JSON.parse(String(captured[idx].init?.body));
         assert.equal(b.marketingConsent, false);
         assert.equal(b.consentSource, "default");

@@ -290,9 +290,19 @@ describe("blog-website middleware consent cookie handling", () => {
   it("enforces single writer rule, no-store on Set-Cookie, verified CloudFront geo, and standalone GPC/DNT mirroring", async () => {
     const prevSecret = process.env.CLOUDFRONT_ORIGIN_SECRET;
     const prevRegions = process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
+    // Default (unset) uses NONE -> DE gets global opt_out.
     delete process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS;
     process.env.CLOUDFRONT_ORIGIN_SECRET = "unit-test-origin-secret";
     try {
+      const defaultDeRes = await middleware(
+        new NextRequest("https://keploy.io/blog", {
+          headers: { "x-vercel-ip-country": "DE" },
+        })
+      );
+      assert.equal(defaultDeRes.cookies.get(CONSENT_MODE_COOKIE)?.value, "opt_out");
+
+      // Explicit EEA_UK_CH switch retains opt-in behavior when enabled.
+      process.env.NEXT_PUBLIC_COOKIE_OPT_IN_REGIONS = "EEA_UK_CH";
       // Standalone DE hit writes opt_in + private, no-store.
       const deReq = new NextRequest("https://keploy.io/blog", {
         headers: { "x-vercel-ip-country": "DE" },

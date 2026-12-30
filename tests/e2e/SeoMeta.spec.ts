@@ -186,11 +186,22 @@ test.describe('SEO and Meta Tags Configuration', () => {
         }, { timeout: 10000 });
     });
 
-    test('AI referral tracker should not push event to dataLayer before consent in opt-in mode', async ({ page, baseURL }) => {
+    test('AI referral tracker should not push event to dataLayer when opted out of analytics', async ({ page, context, baseURL }) => {
+        const own = new Set([new URL(baseURL!).hostname, 'localhost', '127.0.0.1']);
+        await page.route(
+            (url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && !own.has(url.hostname),
+            (route) => route.abort(),
+        );
+        await context.addCookies([
+            {
+                name: 'keploy_consent_choice',
+                value: 'v1:a0m0f0',
+                url: baseURL!,
+            },
+        ]);
         await page.setExtraHTTPHeaders({ 'x-vercel-ip-country': 'DE' });
         await page.goto(`${baseURL!}/?utm_source=chatgpt`, { waitUntil: 'load' });
-        expect(await page.evaluate(() => document.cookie)).toContain('keploy_consent_mode=opt_in');
-        await expect(page.getByTestId('cookie-banner')).toBeVisible();
+        expect(await page.evaluate(() => document.cookie)).toContain('keploy_consent_mode=opt_out');
         await page.waitForTimeout(1500);
 
         const hasAiReferral = await page.evaluate(() => {
