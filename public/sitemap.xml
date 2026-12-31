@@ -2404,6 +2404,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/pact-contract-testing</loc>
+    <lastmod>2026-12-25</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/pact-contract-testing-cover.webp</image:loc>
+      <image:title>Pact Contract Testing: Step-by-Step Guide With Node.js</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/paired-vs-unpaired-t-test</loc>
     <lastmod>2026-11-26</lastmod>
     <priority>0.70</priority>
