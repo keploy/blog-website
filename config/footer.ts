@@ -94,6 +94,10 @@ export const megaColumnsDocs: FooterColumn[] = [
     title: "Resources",
     links: [
       { title: "Blog", href: "https://keploy.io/blog" },
+      // Blog-only links (not in landing's footer): the navbar has no search, tag or author links.
+      { title: "Search the Blog", href: "https://keploy.io/blog/search", external: false },
+      { title: "Blog Tags", href: "https://keploy.io/blog/tag", external: false },
+      { title: "Blog Authors", href: "https://keploy.io/blog/authors", external: false },
       { title: "GitHub", href: "https://github.com/keploy" },
       { title: "Community (Slack)", href: "https://keploy.io/slack" },
       { title: "Tutorials", href: "https://www.youtube.com/playlist?list=PLuImHQnqnB_b3MbF1_873XeMhXkaZPpwV" },

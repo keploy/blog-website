@@ -39,6 +39,13 @@ test.describe('Footer Component', () => {
     await expect(footer.locator('a[href^="/"]')).toHaveCount(0);
   });
 
+  test('should link to blog search, tags and authors', async ({ page }) => {
+    const footer = page.getByTestId('site-footer');
+    await expect(footer.getByRole('link', { name: 'Search the Blog' })).toHaveAttribute('href', 'https://keploy.io/blog/search');
+    await expect(footer.getByRole('link', { name: 'Blog Tags' })).toHaveAttribute('href', 'https://keploy.io/blog/tag');
+    await expect(footer.getByRole('link', { name: 'Blog Authors' })).toHaveAttribute('href', 'https://keploy.io/blog/authors');
+  });
+
   test('should keep the cookie and privacy controls', async ({ page }) => {
     await expect(page.getByTestId('footer-cookie-settings')).toBeVisible();
     await expect(page.getByTestId('footer-do-not-sell-share')).toBeVisible();
