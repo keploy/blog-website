@@ -184,7 +184,7 @@ export function MobileNav() {
       <SheetContent
         side="left"
         data-mobile-nav-sheet="true"
-        className="w-full max-w-[300px] p-0 pt-2 bg-[hsl(0_0%_97%)] tracking-[-0.01em] antialiased [&_button]:[letter-spacing:inherit]"
+        className="flex w-full max-w-[300px] flex-col gap-0 p-0 pt-2 bg-[hsl(0_0%_97%)] tracking-[-0.01em] antialiased [&_button]:[letter-spacing:inherit]"
         // The sheet renders outside the header, so it takes landing's font here.
         style={{ fontFamily: "var(--font-dm-sans), sans-serif" }}
         onCloseAutoFocus={(e) => {
@@ -195,7 +195,7 @@ export function MobileNav() {
         }}
       >
       <SheetTitle className="px-6 pt-4 text-black/85 font-semi">Menu</SheetTitle>
-        <div className="px-6 overflow-y-auto h-full">
+        <div data-testid="mobile-nav-scroll" className="min-h-0 flex-1 overflow-y-auto px-6">
           <Accordion type="single" collapsible className="w-full">
             {/* Products/Developers are hidden here from md (768px) up — TabletNav already
                 covers them there as the scaled mega panel, and rendering both would show
@@ -236,7 +236,7 @@ export function MobileNav() {
             </div>
           </Accordion>
         </div>
-        <div className="absolute bottom-0 left-0 right-0 flex flex-col gap-2 p-6 border-t bg-white">
+        <div className="flex shrink-0 flex-col gap-2 p-6 border-t bg-white">
           <SheetClose asChild>
             <Button
               variant="default"

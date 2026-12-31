@@ -1,7 +1,8 @@
 // Copied from the landing repo (config/nav.ts) so the blog navbar matches keploy.io.
 // The blog runs under basePath /blog, so landing's relative links and images are
 // made absolute to https://keploy.io here (next/link would otherwise add /blog).
-// Its menu images are copied into public/images/landing-nav; next/image doesn't add
+// Its menu images are copied into public/images/landing-nav, the large SVGs as WebP
+// because next/image serves SVGs at full size. next/image doesn't add
 // basePath to string paths, so they are written with /blog.
 import { FeaturedCardIcons } from "../components/navbar/icons";
 
@@ -32,29 +33,28 @@ import {
   Target,
 } from "lucide-react";
 
-const IntegrationTest = { src: "/blog/images/landing-nav/integration-test.svg", width: 1040, height: 509 };
-const APITest = { src: "/blog/images/landing-nav/api-test.svg", width: 1040, height: 690 };
-const DocsImg = { src: "/blog/images/landing-nav/doc.svg", width: 875, height: 998 };
+const IntegrationTest = { src: "/blog/images/landing-nav/integration-test.webp", width: 1040, height: 509 };
+const APITest = { src: "/blog/images/landing-nav/api-test.webp", width: 1040, height: 690 };
+const DocsImg = { src: "/blog/images/landing-nav/doc.webp", width: 875, height: 998 };
 const BlogImg = { src: "/blog/images/landing-nav/blogs.svg", width: 875, height: 998 };
 const CodeCoverage = { src: "/blog/images/landing-nav/code-coverages.svg", width: 611, height: 810 };
 const DeveloperProductivity = { src: "/blog/images/landing-nav/developer-productivity.svg", width: 611, height: 810 };
-// Code Coverage card art. The file is named unit-testing.svg but shows a coverage gauge;
+// Code Coverage card art. The file is named unit-testing.webp but shows a coverage gauge;
 // code-coverages.svg is already used by the Code Quality card.
-const CoverageGauge = { src: "/blog/images/landing-nav/unit-testing.svg", width: 1027, height: 775 };
+const CoverageGauge = { src: "/blog/images/landing-nav/unit-testing.webp", width: 1027, height: 775 };
 const Cicd = { src: "/blog/images/landing-nav/ci-cd.svg", width: 611, height: 810 };
 const AboutUs = "/blog/images/landing-nav/about-us.webp";
-const Events = { src: "/blog/images/landing-nav/events.svg", width: 424, height: 468 };
-const PartnerWithUs = { src: "/blog/images/landing-nav/partner-with-us.svg", width: 432, height: 228 };
+const Events = { src: "/blog/images/landing-nav/events.webp", width: 424, height: 468 };
+const PartnerWithUs = { src: "/blog/images/landing-nav/partner-with-us.webp", width: 432, height: 228 };
 const ContactUs = { src: "/blog/images/landing-nav/resource-1.svg", width: 583, height: 428 };
-const CommunityBg = { src: "/blog/images/landing-nav/resource-2.svg", width: 583, height: 428 };
+const CommunityBg = { src: "/blog/images/landing-nav/resource-2.webp", width: 583, height: 428 };
 const SaasWhitePaper = { src: "/blog/images/landing-nav/resource-5.png", width: 540, height: 312 };
 
 export const productsNav = {
   mainColumns: [
     {
       title: "Core Products",
-      isClickable: true,
-      href: "https://keploy.io/products",
+      isClickable: false, // no landing page for this heading
       items: [
         {
           title: "Open Source Testing",
@@ -74,8 +74,7 @@ export const productsNav = {
     },
     {
       title: "Key Features",
-      isClickable: true,
-      href: "https://keploy.io/features",
+      isClickable: false, // no landing page for this heading
       items: [
         {
           title: "API Recording & Replay",
@@ -189,8 +188,7 @@ export const solutionsNav = {
   mainColumns: [
     {
       title: "Testing Types",
-      isClickable: true,
-      href: "https://keploy.io/solutions",
+      isClickable: false, // no landing page for this heading
       items: [
         {
           title: "Test Data Generation",
@@ -224,8 +222,7 @@ export const solutionsNav = {
     },
     {
       title: "Testing Methods",
-      isClickable: true,
-      href: "https://keploy.io/methods",
+      isClickable: false, // no landing page for this heading
       items: [
         {
           title: "CI Testing",
@@ -361,8 +358,7 @@ export const developersNav = {
     },
     {
       title: "Developer Resources",
-      isClickable: true,
-      href: "https://keploy.io/resources",
+      isClickable: false, // no landing page for this heading
       items: [
         // {
         //   title: "Integration Guides",
@@ -477,8 +473,7 @@ export const resourcesNav = {
   mainColumns: [
     {
       title: "Company",
-      isClickable: true,
-      href: "https://keploy.io/company",
+      isClickable: false, // no landing page for this heading
       items: [
         {
           title: "About Us",
@@ -512,8 +507,7 @@ export const resourcesNav = {
     },
     {
       title: "Learning Center",
-      isClickable: true,
-      href: "https://keploy.io/learn",
+      isClickable: false, // no landing page for this heading
       items: [
         // {
         //   title: "Case Studies",

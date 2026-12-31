@@ -41,6 +41,34 @@ test.describe('Mobile Navigation — Responsive', () => {
         await expect(menu.getByRole('link', { name: 'Book a call' })).toBeVisible();
     });
 
+    test('should scroll to the end of the menu with a section open', async ({ page }) => {
+        const menu = await openMenu(page);
+        await menu.getByRole('button', { name: 'Resources' }).click();
+        const pricing = menu.getByRole('link', { name: 'Pricing' });
+        await expect(menu.getByRole('link', { name: /Healthcare API Security/ })).toBeVisible();
+        await page.waitForTimeout(400); // accordion animation
+        await page.getByTestId('mobile-nav-scroll').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+        const link = (await pricing.boundingBox())!;
+        const cta = (await menu.getByRole('link', { name: 'Try for Free' }).boundingBox())!;
+        expect(link.y + link.height).toBeLessThanOrEqual(cta.y);
+    });
+
+    test('should not link section headings that have no page', async ({ page }) => {
+        const menu = await openMenu(page);
+        for (const [section, headings] of Object.entries({
+            Products: ['Core Products', 'Key Features'],
+            Solutions: ['Testing Types', 'Testing Methods'],
+            Developers: ['Developer Resources'],
+            Resources: ['Company', 'Learning Center'],
+        })) {
+            await menu.getByRole('button', { name: section, exact: true }).click();
+            for (const name of headings) {
+                await expect(menu.getByText(name, { exact: true })).toBeVisible();
+                await expect(menu.getByRole('link', { name, exact: true })).toHaveCount(0);
+            }
+        }
+    });
+
     test('should close the mobile menu', async ({ page }) => {
         const menu = await openMenu(page);
         await menu.getByRole('button', { name: 'Close' }).click();
