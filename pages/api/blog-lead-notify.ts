@@ -191,12 +191,15 @@ export default async function handler(
     submittedAt: new Date().toISOString(),
   };
 
-  const webhook = process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL;
+  // GOOGLE_CHAT_WEBHOOK_URL is the old name, kept so alerts don't stop during the
+  // rename. Remove it once the new variable is set in the blog's Vercel project.
+  const webhook =
+    process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL || process.env.GOOGLE_CHAT_WEBHOOK_URL;
   if (!webhook) {
     // No PII in logs. Set GOOGLE_CHAT_BLOG_WEBHOOK_URL to deliver leads to the space.
-    // Expected steady state until the env is set, so warn once (and only off
-    // production, matching blog-mql.ts) rather than on every submit.
-    if (!warnedMissingWebhook && process.env.NODE_ENV !== "production") {
+    // Warn once per instance rather than on every submit, in production too:
+    // otherwise a missing variable drops every alert without a trace.
+    if (!warnedMissingWebhook) {
       warnedMissingWebhook = true;
       console.warn(
         "[blog-lead] GOOGLE_CHAT_BLOG_WEBHOOK_URL is not configured — leads accepted but NOT delivered. Set the env var to enable delivery.",

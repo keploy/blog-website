@@ -36,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   global.fetch = realFetch;
   delete process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL;
+  delete process.env.GOOGLE_CHAT_WEBHOOK_URL;
 });
 
 function mockRes() {
@@ -91,12 +92,34 @@ test("rejects invalid email and missing name with 400", async () => {
   assert.equal(fetchCalls.length, 0);
 });
 
-test("no webhook configured: accepts but does not deliver, and does not leak that", async () => {
-  const res = mockRes();
-  await handler(mockReq(), res);
-  assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { ok: true });
-  assert.equal(fetchCalls.length, 0);
+test("no webhook configured: accepts, does not deliver or leak that, and warns once in production", async () => {
+  const realEnv = process.env.NODE_ENV;
+  const realWarn = console.warn;
+  const warnings: string[] = [];
+  console.warn = ((...args: any[]) => { warnings.push(args.join(" ")); }) as any;
+  try {
+    (process.env as any).NODE_ENV = "production";
+    for (let i = 0; i < 2; i++) {
+      const res = mockRes();
+      await handler(mockReq(), res);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.body, { ok: true });
+    }
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(warnings.filter((w) => /not configured/i.test(w)).length, 1);
+  } finally {
+    console.warn = realWarn;
+    (process.env as any).NODE_ENV = realEnv;
+  }
+});
+
+test("falls back to the old GOOGLE_CHAT_WEBHOOK_URL, and prefers the new name", async () => {
+  process.env.GOOGLE_CHAT_WEBHOOK_URL = `${WEBHOOK}&old=1`;
+  await handler(mockReq(), mockRes());
+  assert.equal(fetchCalls[0].url, `${WEBHOOK}&old=1`);
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
+  await handler(mockReq(), mockRes());
+  assert.equal(fetchCalls[1].url, WEBHOOK);
 });
 
 test("valid lead with webhook: posts a sanitized message to Chat", async () => {
