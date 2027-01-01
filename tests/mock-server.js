@@ -209,6 +209,29 @@ function handleGraphQL(body) {
     const query = body.query || '';
     const variables = body.variables || {};
 
+    // lib/llms-txt.ts (the /blog/llms.txt route): every published post, in
+    // two pages so the cursor is followed. tests/e2e/LlmsTxt.spec.ts.
+    if (query.includes('LlmsTxtPosts')) {
+        const llmsPost = (slug, category, date, title) => ({
+            slug, title, date, excerpt: `<p>About ${title}</p>`,
+            seo: { metaDesc: `${title} meta description` },
+            categories: { nodes: [{ slug: category }] },
+        });
+        if (!variables.after) {
+            return { data: { posts: {
+                nodes: [
+                    llmsPost('llms-tech-newest', 'technology', '2026-03-01T00:00:00', 'Newest Tech Post [Guide]'),
+                    llmsPost('llms-community-post', 'community', '2026-02-01T00:00:00', 'Community Post'),
+                ],
+                pageInfo: { hasNextPage: true, endCursor: 'llms-page-2' },
+            } } };
+        }
+        return { data: { posts: {
+            nodes: [llmsPost('llms-tech-older', 'technology', '2026-01-01T00:00:00', 'Older Tech Post')],
+            pageInfo: { hasNextPage: false, endCursor: null },
+        } } };
+    }
+
     if (query.includes('AllTags')) {
         return tagsResponse;
     }

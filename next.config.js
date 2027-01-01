@@ -138,4 +138,13 @@ module.exports = {
   async redirects() {
     return blogRedirects
   },
+  // llms.txt is built from WordPress on request (pages/api/llms-txt.ts), so
+  // it lists every published post without a commit. There is deliberately no
+  // public/llms.txt: a file there would win over these rewrites.
+  async rewrites() {
+    return [
+      { source: '/llms.txt', destination: '/api/llms-txt' },
+      { source: '/llms-articles.txt', destination: '/api/llms-txt?file=articles' },
+    ]
+  },
 }
