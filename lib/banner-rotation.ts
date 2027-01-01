@@ -1,3 +1,5 @@
+import { S3_ASSET_BASE } from "./constants";
+
 // Shared state for the sidebar ad banner's impression tracking.
 //
 // The sidebar renders TWICE per page (post-body.tsx: a wide-desktop ≥1440px
@@ -30,12 +32,12 @@ export type Banner = {
 // per page view (never the one just shown), so don't read the dashboard as an
 // A/B conclusion about users.
 export const AD_BANNERS: Banner[] = [
-  // Sales banners (Dec 2026); they replaced the four S3 stats banners. Served from public/images/banners; plain <img> skips basePath, so "/blog" is spelled out.
-  { id: "blog_sidebar_competitors_stopped_writing_tests", src: "/blog/images/banners/banner6.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Automate my tests →", alt: "Your competitors stopped writing tests by hand. Have you?" },
-  { id: "blog_sidebar_ship_friday_sleep_friday", src: "/blog/images/banners/banner9.webp", btnBg: "#ffffff", btnText: "#ED5D0F", btnCenter: "88.5%", cta: "Start free →", alt: "Ship on Friday. Sleep on Friday. Tests from real traffic, zero code." },
-  { id: "blog_sidebar_bugs_hate_this_bunny", src: "/blog/images/banners/banner11.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch my bugs →", alt: "Bugs hate this bunny. Catch them before your users do." },
-  { id: "blog_sidebar_everyone_shipping_faster", src: "/blog/images/banners/banner12.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch up →", alt: "Everyone's shipping faster. Except you?" },
-  { id: "blog_sidebar_stop_writing_tests_record_them", src: "/blog/images/banners/banner27.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Start recording free →", alt: "Stop writing tests by hand. Record them. Real traffic in, tests and mocks out. 300M+ mocks generated. Free." },
+  // Sales banners (Dec 2026); they replaced the four S3 stats banners. Each S3 file is named after its id.
+  { id: "blog_sidebar_competitors_stopped_writing_tests", src: `${S3_ASSET_BASE}/images/blog-sidebar-competitors-stopped-writing-tests.webp`, btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Automate my tests →", alt: "Your competitors stopped writing tests by hand. Have you?" },
+  { id: "blog_sidebar_ship_friday_sleep_friday", src: `${S3_ASSET_BASE}/images/blog-sidebar-ship-friday-sleep-friday.webp`, btnBg: "#ffffff", btnText: "#ED5D0F", btnCenter: "88.5%", cta: "Start free →", alt: "Ship on Friday. Sleep on Friday. Tests from real traffic, zero code." },
+  { id: "blog_sidebar_bugs_hate_this_bunny", src: `${S3_ASSET_BASE}/images/blog-sidebar-bugs-hate-this-bunny.webp`, btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch my bugs →", alt: "Bugs hate this bunny. Catch them before your users do." },
+  { id: "blog_sidebar_everyone_shipping_faster", src: `${S3_ASSET_BASE}/images/blog-sidebar-everyone-shipping-faster.webp`, btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch up →", alt: "Everyone's shipping faster. Except you?" },
+  { id: "blog_sidebar_stop_writing_tests_record_them", src: `${S3_ASSET_BASE}/images/blog-sidebar-stop-writing-tests-record-them.webp`, btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Start recording free →", alt: "Stop writing tests by hand. Record them. Real traffic in, tests and mocks out. 300M+ mocks generated. Free." },
 ];
 
 // Module-scoped mutable state. Safe ONLY because the sidebar is imported with
