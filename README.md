@@ -86,6 +86,8 @@ npm start
 4. Push to your fork: `git push origin feat/my-change`
 5. Open a Pull Request — the PR template will guide you
 
+A pre-commit hook (Husky + lint-staged) runs on every commit: staged code, JSON, CSS and Markdown files are formatted with Prettier, then the project is type-checked with `tsc --noEmit`. Use `npm run format` / `npm run typecheck` to run them manually, or `git commit --no-verify` to skip the hook.
+
 The CI pipeline will automatically run a build check on your PR, and Lighthouse audits for code changes (not docs-only PRs).
 
 ---

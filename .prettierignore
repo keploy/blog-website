@@ -1,0 +1,20 @@
+# Dependencies and build output
+node_modules
+.next
+out
+build
+coverage
+
+# Lockfiles and generated files
+package-lock.json
+next-env.d.ts
+*.tsbuildinfo
+
+# Static assets
+public
+
+# Tooling/test artifacts
+.idea
+playwright-report
+test-results
+blob-report
