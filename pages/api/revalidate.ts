@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
-import { BASE_PATH, postPath } from "../../lib/isr";
+import { BASE_PATH, postPath, tagPath } from "../../lib/isr";
 import { sanitizeAuthorSlug } from "../../utils/sanitizeAuthorSlug";
 
 /**
@@ -166,7 +166,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (Array.isArray(tags)) {
     for (const tag of tags.slice(0, MAX_TAGS)) {
       const safeTag = safeSegment(tag);
-      if (safeTag) targets.add(`${BASE_PATH}/tag/${safeTag}`);
+      if (safeTag) {
+        targets.add(`${BASE_PATH}/tag/${safeTag}`);
+        targets.add(`${BASE_PATH}${tagPath(tag as string)}`);
+      }
     }
   }
 

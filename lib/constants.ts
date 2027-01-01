@@ -2,7 +2,7 @@ export const EXAMPLE_PATH = 'cms-wordpress'
 export const CMS_NAME = 'WordPress'
 export const CMS_URL = 'https://wordpress.org'
 export const HOME_OG_IMAGE_URL =
-  'https://wp.keploy.io/wp-content/uploads/2023/11/thumbnil-.png'
+  'https://keploy-devrel.s3.us-west-2.amazonaws.com/keploy-hero.png'
 // Base URL for first-party static assets, served from S3 instead of shipping
 // in the app bundle. Mirrors the repo's public/ folder structure, so a file at
 // public/images/foo.webp is `${S3_ASSET_BASE}/images/foo.webp`. (The literal

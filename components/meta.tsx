@@ -59,7 +59,8 @@ export default function Meta({
         content="/blog/favicon/browserconfig.xml"
       />
       <meta name="theme-color" content="#FF914D" />
-      <link rel="alternate" type="application/rss+xml" href="/blog/feed.xml" />
+      {/* No feed is generated, /blog/feed.xml 404s */}
+      {/* <link rel="alternate" type="application/rss+xml" href="/blog/feed.xml" /> */}
       <meta name="description" content={Description} />
       <meta property="og:type" content={ogType} />
       <meta property="og:site_name" content="Keploy Blog" />

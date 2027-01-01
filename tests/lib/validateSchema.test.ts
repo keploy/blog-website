@@ -210,3 +210,9 @@ test("VideoObject with a blank or empty-array required field is an error", () =>
   ]);
   assert.ok(!complete.some((f) => f.rule === "videoobject-missing-required-field"));
 });
+
+test("a second FAQPage on the page is an error, one is fine", () => {
+  const faq = block({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: [] });
+  assert.ok(lintBlocks([faq, faq]).some((f) => f.rule === "duplicate-faqpage" && f.severity === "error"));
+  assert.ok(!lintBlocks([faq]).some((f) => f.rule === "duplicate-faqpage"));
+});

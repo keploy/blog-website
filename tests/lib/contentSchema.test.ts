@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { detectCodeLanguages, extractFaqs, countWords } from "../../utils/contentSchema";
+import { detectCodeLanguages, extractFaqs, countWords, dropPastedFaqSchema } from "../../utils/contentSchema";
 
 test("detectCodeLanguages dedupes and normalizes language- classes", () => {
   const html = `<pre class="language-go"></pre><code class="language-py"></code><pre class="language-golang"></pre>`;
@@ -119,4 +119,51 @@ test("detectCodeLanguages recognizes c++ / c# / csharp classes", () => {
 test("countWords survives malformed numeric entities without throwing", () => {
   assert.doesNotThrow(() => countWords("&#9999999999; hello world"));
   assert.equal(countWords("&#9999999999; hello world"), 2);
+});
+
+const faqBody = `<h2>FAQ</h2>
+  <h3>What does Keploy record?</h3><p>HTTP calls and their dependencies.</p>
+  <h3>Can it mock databases?</h3><p>Yes, it replays recorded database queries.</p>`;
+const pastedFaq = `<p><script type="application/ld+json">
+  {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": []}
+  </script></p>`;
+
+test("extractFaqs and countWords ignore pasted JSON-LD", () => {
+  assert.deepEqual(extractFaqs(faqBody + pastedFaq), extractFaqs(faqBody));
+  assert.equal(countWords(faqBody + pastedFaq), countWords(faqBody));
+});
+
+test("dropPastedFaqSchema removes a pasted FAQPage the page already builds", () => {
+  assert.equal(dropPastedFaqSchema(faqBody + pastedFaq), faqBody);
+  const inline = `<p>Text ${pastedFaq.slice(3)}`;
+  assert.equal(dropPastedFaqSchema(faqBody + inline), `${faqBody}<p>Text </p>`);
+});
+
+test("dropPastedFaqSchema keeps other schema, and FAQPage we cannot rebuild", () => {
+  const video = `<script type="application/ld+json">{"@type": "VideoObject"}</script>`;
+  assert.equal(dropPastedFaqSchema(faqBody + video), faqBody + video);
+  const noFaqSection = "<h2>Intro</h2><p>Body.</p>" + pastedFaq;
+  assert.equal(dropPastedFaqSchema(noFaqSection), noFaqSection);
+});
+
+test("dropPastedFaqSchema takes only the FAQPage out of a mixed block", () => {
+  const ld = (doc: unknown) => `<script type="application/ld+json">${JSON.stringify(doc)}</script>`;
+  const video = { "@type": "VideoObject", name: "Demo" };
+  const graph = (nodes: unknown[]) => ld({ "@context": "https://schema.org", "@graph": nodes });
+  assert.equal(
+    dropPastedFaqSchema(faqBody + graph([video, { "@type": "FAQPage", mainEntity: [] }])),
+    faqBody + graph([video]),
+  );
+  assert.equal(dropPastedFaqSchema(faqBody + ld([video, { "@type": ["FAQPage"] }])), faqBody + ld([video]));
+  assert.equal(dropPastedFaqSchema(faqBody + graph([{ "@type": "FAQPage" }])), faqBody);
+  assert.equal(
+    dropPastedFaqSchema(faqBody + ld({ ...video, "@graph": [{ "@type": "FAQPage" }] })),
+    faqBody + ld(video),
+  );
+});
+
+test("dropPastedFaqSchema stays fast on unclosed script tags", () => {
+  const start = Date.now();
+  dropPastedFaqSchema(faqBody + "<p><script application/ld+json".repeat(2000));
+  assert.ok(Date.now() - start < 1000);
 });

@@ -8,9 +8,11 @@ import { extractAuthorData, AuthorData } from "../utils/extractAuthorData";
 const PostByAuthorMapping = ({
   filteredPosts,
   Content,
+  authorName,
 }: {
   filteredPosts: { node: Post }[];
   Content: string;
+  authorName: string;
 }) => {
   const [authorInfo, setAuthorInfo] = useState<AuthorData | null>(null);
 
@@ -20,14 +22,12 @@ const PostByAuthorMapping = ({
     }
   }, [Content]);
 
-  const authorNameFromPosts = filteredPosts[0]?.node?.ppmaAuthorName;
-
   return (
     <div className="container mx-auto  md:px-20">
       {/* Hero Section */}
       <div className="mb-12">
         <AuthorHero
-          name={authorInfo?.name || authorNameFromPosts}
+          name={authorInfo?.name || authorName}
           avatarUrl={authorInfo?.avatarUrl || "n/a"}
           description={authorInfo?.description || ""}
           linkedIn={authorInfo?.linkedIn}
@@ -44,7 +44,7 @@ const PostByAuthorMapping = ({
             color: "rgb(29, 32, 34)",
           }}
         >
-          Latest Posts by {authorInfo?.name || authorNameFromPosts}
+          Latest Posts by {authorInfo?.name || authorName}
           <span style={{ color: "#FF914D" }}>.</span>
         </h2>
 

@@ -140,6 +140,7 @@ test("revalidates the post plus every surface that lists it", async () => {
     `${BASE_PATH}/tag`,
     `${BASE_PATH}/authors`,
     `${BASE_PATH}/tag/API%20Testing`,
+    `${BASE_PATH}/tag/API-Testing`,
     `${BASE_PATH}/authors/neha`,
   ]) {
     assert.ok(

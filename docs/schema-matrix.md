@@ -65,7 +65,7 @@ Emitted on `/technology/{slug}` and `/community/{slug}` only when the post conte
 | `@type` | Trigger | Builder |
 |---|---|---|
 | `HowTo`, `HowToStep`, `HowToTool`, `WebPage`, `ImageObject` | Post tagged `howto` / `how-to` / `tutorial` **and** ≥2 parseable steps | `getHowToSchema` |
-| `FAQPage`, `Question`, `Answer` | Explicit in-post FAQ marker yields ≥2 clean Q/A pairs | `getFAQPageSchema` |
+| `FAQPage`, `Question`, `Answer` | Explicit in-post FAQ marker yields ≥2 clean Q/A pairs. FAQPage JSON-LD pasted into the post body is then dropped (`dropPastedFaqSchema`), so authors should not add their own | `getFAQPageSchema` |
 | `SoftwareSourceCode`, `WebPage` | One node per code language detected in post HTML | `getSoftwareSourceCodeSchema` |
 | `DefinedTermSet`, `DefinedTerm` | Post has keyword-glossary tooltip terms | `getDefinedTermSetSchema` |
 | `VideoObject`, `Organization`, `WebPage` | Post contains a YouTube embed and the YouTube Data API returned its metadata (`lib/youtube.ts`); one node per video, linked from the article via `video` | `getVideoObjectSchema` |

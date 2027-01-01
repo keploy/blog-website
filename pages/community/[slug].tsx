@@ -43,6 +43,7 @@ import { getTooltipsForSlug } from "../../config/keyword-tooltips";
 const PostBody = dynamic(() => import("../../components/post-body"));
 // Server-only: used in getStaticProps, so Next strips the modal copy from the client bundle.
 import { getContentModalsForSlug } from "../../config/content-modals";
+import { isMangledSlug, normalizeContentLinks, resolveRenamedPath } from "../../lib/normalize-content-links";
 import { hasVideoSchemaFields } from "../../lib/youtube";
 import { getPostVideos } from "../../lib/youtube-server";
 
@@ -402,6 +403,17 @@ export const getStaticProps: GetStaticProps = async ({
       };
     }
 
+    // A mangled link would render the post as a duplicate; send it to the
+    // post's final URL. Only for junk-suffixed slugs, never a prerendered path.
+    if (data.post.slug && isMangledSlug(String(slug), data.post.slug)) {
+      return {
+        redirect: {
+          destination: resolveRenamedPath(`/blog/community/${data.post.slug}`).replace(/^\/blog/, ""),
+          permanent: true,
+        },
+      };
+    }
+
     const moreStories = await getMoreStoriesForSlugs(data.post?.tags, data.post?.slug);
     // Same two records for every post — memoized in lib/api so a build makes
     // this request twice in total instead of twice per post.
@@ -414,7 +426,8 @@ export const getStaticProps: GetStaticProps = async ({
     return {
       props: {
         preview,
-        post: data.post,
+        // Old-host links also live in the page data, so rewrite them here too.
+        post: { ...data.post, content: normalizeContentLinks(data.post.content) },
         posts: moreStories?.communityMoreStories || { edges: [] },
         reviewAuthorDetails: authorDetails,
         contentModals: getContentModalsForSlug(data.post?.slug || slug),

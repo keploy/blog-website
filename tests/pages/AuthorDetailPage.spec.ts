@@ -87,3 +87,21 @@ test.describe('Author Detail Page - Component Availability', () => {
     await expect(footer).toBeVisible();
   });
 });
+
+test.describe('Author Detail Page - posts matched by byline', () => {
+  const coWritten = 'Co-written Post From a Shared Account';
+
+  test('lists a co-written post published from another account', async ({ page, baseURL }) => {
+    await page.goto(`${baseURL!}/authors/guest-writer`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { level: 2, name: 'Latest Posts by Guest Writer' })).toBeVisible();
+    await expect(page.getByText(coWritten).first()).toBeVisible();
+    await expect(page.getByText('Understanding API Testing with Keploy')).toHaveCount(0);
+  });
+
+  test('lists both solo and co-written posts of an author', async ({ page, baseURL }) => {
+    await page.goto(`${baseURL!}/authors/tech-author-two`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { level: 2, name: 'Latest Posts by Tech Author Two' })).toBeVisible();
+    await expect(page.getByText(coWritten).first()).toBeVisible();
+    await expect(page.locator('a[href*="/getting-started-unit-testing-go"]').first()).toBeVisible();
+  });
+});

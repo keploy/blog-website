@@ -31,6 +31,11 @@ export const REVALIDATE_CONTENT = 86400 // 24h
  */
 export const BASE_PATH = '/blog'
 
+/** Tag page path in its canonical form: spaces become hyphens, as on the tag page. */
+export function tagPath(name: string) {
+  return `/tag/${encodeURIComponent(name.trim().replace(/\s+/g, "-"))}`
+}
+
 /** Public URL path for a post, ready to hand to `res.revalidate()`. */
 export function postPath(category: string, slug: string) {
   return `${BASE_PATH}/${category}/${slug}`

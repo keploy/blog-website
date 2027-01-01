@@ -347,6 +347,21 @@ const RULES: Array<(nodes: Node[]) => Finding[]> = [
     }
     return out;
   },
+
+  // R8 (blog-specific): Google allows one FAQPage per page and reports a second
+  // as "Duplicate field FAQPage", which makes the page ineligible for FAQ results.
+  (nodes) => {
+    const count = nodes.filter((n) => typesOf(n).has("faqpage")).length;
+    if (count < 2) return [];
+    return [
+      {
+        severity: "error",
+        rule: "duplicate-faqpage",
+        nodeType: "FAQPage",
+        message: `${count} FAQPage nodes on one page. Keep one: check the post body in WordPress for pasted JSON-LD.`,
+      },
+    ];
+  },
 ];
 
 /** Lint one page's raw JSON-LD blocks. Pure — safe to unit-test with fixtures. */
@@ -443,6 +458,7 @@ function selfTest(): number {
   expectRule([reviewedByOnPost], "reviewedby-non-webpage", "flags reviewedBy on a non-WebPage node");
   expectRule([articleNoDate], "article-missing-recommended-field", "flags Article missing datePublished");
   expectRule([videoNoThumbnail], "videoobject-missing-required-field", "flags VideoObject missing thumbnailUrl");
+  expectRule([good, good], "duplicate-faqpage", "flags a second FAQPage on the page");
   expectClean([good], "clean FAQPage produces no findings");
 
   console.log(ok ? "\nself-test: all passed" : "\nself-test: FAILURES");

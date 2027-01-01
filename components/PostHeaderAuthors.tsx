@@ -2,12 +2,13 @@ import React, { useState, useRef, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { sanitizeAuthorSlug } from "../utils/sanitizeAuthorSlug";
+import { tagPath } from "../lib/isr";
 
 /* ── Tag pill ── */
 const TagPill = ({ name }: { name: string }) => {
   const label = name.charAt(0).toUpperCase() + name.slice(1);
   return (
-    <Link href={`/tag/${name}`}>
+    <Link href={tagPath(name)}>
       <span
         className="inline-block border border-gray-300 text-gray-600 text-xs font-medium px-3 py-1 rounded-full whitespace-nowrap transition-colors duration-150 hover:border-orange-400 hover:text-orange-500 cursor-pointer"
         style={{ fontFamily: 'var(--font-dm-sans), sans-serif' }}

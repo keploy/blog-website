@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { tagPath } from "../lib/isr";
 import { Tag as TagInterface } from "../types/tag";
 import { getIconComponentForTag } from "../utils/tagIcons";
 
@@ -194,7 +195,7 @@ export default function Tag({
           const { IconComp, colorScheme } = renderTagButton(name, prev as string | undefined);
           
           return (
-            <Link key={index} href={`/tag/${name}`} data-testid="tag-link">
+            <Link key={index} href={tagPath(name)} data-testid="tag-link">
               <button
                 className={`
                   group inline-flex items-center gap-1.5 md:gap-2.5

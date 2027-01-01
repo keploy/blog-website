@@ -1,8 +1,11 @@
+import { dropPastedFaqSchema } from "../utils/contentSchema";
+
 const API_URL = process.env.WORDPRESS_API_URL || process.env.NEXT_PUBLIC_WORDPRESS_API_URL
 
 /**
  * Normalize a post node from WordPress — default null title/excerpt to empty
- * strings so downstream consumers never hit null runtime crashes.
+ * strings so downstream consumers never hit null runtime crashes, and drop
+ * pasted FAQ schema that would duplicate the one the page builds.
  */
 function normalizePostNode(node: any): any {
   if (!node) return node;
@@ -10,6 +13,7 @@ function normalizePostNode(node: any): any {
     ...node,
     title: node.title ?? '',
     excerpt: node.excerpt ?? '',
+    ...(node.content ? { content: dropPastedFaqSchema(node.content) } : {}),
   };
 }
 
@@ -165,6 +169,10 @@ export async function getAllPosts() {
       `
       query AllPosts($after: String) {
         posts(first: 50, after: $after, where: { orderby: { field: DATE, order: DESC } }) {
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
           edges {
             node {
               title
@@ -322,6 +330,69 @@ const reviewAuthorMemo = createMemo<any>();
 
 export function getReviewAuthorDetailsCached(authorName: string) {
   return reviewAuthorMemo(authorName, () => getReviewAuthorDetails(authorName));
+}
+
+/**
+ * Slug and byline of every post. Author pages are keyed by the byline
+ * (ppmaAuthorName), which WordPress cannot filter on, so they match against
+ * this list. It is light enough to page through in one go. Only a build shares
+ * one copy between author pages: when a publish regenerates a page, a list from
+ * before the post would be cached with it for a day.
+ */
+const postAuthorsMemo = createMemo<{ slug: string; ppmaAuthorName: unknown }[]>();
+
+export function getPostAuthors() {
+  const load = async () => {
+    const rows: { slug: string; ppmaAuthorName: unknown }[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data = await fetchAPI(
+        `query PostAuthors($after: String) {
+          posts(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            edges { node { slug ppmaAuthorName } }
+          }
+        }`,
+        { variables: { after } }
+      );
+      rows.push(...(data?.posts?.edges ?? []).map(({ node }) => node));
+      const pageInfo = data?.posts?.pageInfo;
+      if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) break;
+      after = pageInfo.endCursor;
+    }
+    return rows;
+  };
+  return process.env.NEXT_PHASE === "phase-production-build" ? postAuthorsMemo("all", load) : load();
+}
+
+/** Full card data for the given post slugs, newest first. */
+export async function getPostsBySlugs(slugs: string[]) {
+  const edges = [];
+  for (let i = 0; i < slugs.length; i += 50) {
+    const data = await fetchAPI(
+      `query PostsBySlugs($slugs: [String]) {
+        posts(first: 50, where: { nameIn: $slugs, orderby: { field: DATE, order: DESC } }) {
+          edges {
+            node {
+              title
+              excerpt
+              slug
+              date
+              postId
+              featuredImage { node { sourceUrl } }
+              author { node { name } }
+              ppmaAuthorName
+              categories { edges { node { name } } }
+            }
+          }
+        }
+      }`,
+      { variables: { slugs: slugs.slice(i, i + 50) } }
+    );
+    edges.push(...(data?.posts?.edges ?? []));
+  }
+  edges.sort((a, b) => (b.node?.date ?? "").localeCompare(a.node?.date ?? ""));
+  return { edges };
 }
 
 /** Reviewing authors shown on every post page. */
@@ -547,6 +618,14 @@ export async function getAllAuthors() {
         posts(first: 50, after: $after) {
           edges {
             node {
+              slug
+              categories {
+                edges {
+                  node {
+                    name
+                  }
+                }
+              }
               ppmaAuthorName
               ppmaAuthorImage
               author {

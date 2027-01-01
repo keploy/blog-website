@@ -11,7 +11,7 @@ import { FaSearch } from 'react-icons/fa';
 import { useEffect, useRef } from "react";
 import { getIconComponentForTag } from "../../utils/tagIcons";
 import { getBreadcrumbListSchema, getCollectionPageSchema, SITE_URL } from "../../lib/structured-data";
-import { REVALIDATE_CONTENT } from "../../lib/isr";
+import { REVALIDATE_CONTENT, tagPath } from "../../lib/isr";
 import { buildPageTitle } from "../../utils/seo";
 
 // "Tags" alone is a SEMrush "title too short".
@@ -95,7 +95,7 @@ const PAGE_TITLE = "Browse All Blog Topics & Tags";
           // route resolves: slug.replace(/\s+/g,"-")) and percent-encode so tags
           // with reserved chars (e.g. "c#") don't emit broken URLs in the JSON-LD.
           items: (edgesAllTags || []).slice(0, 150).map(({ name }: { name: string }) => ({
-            url: `${SITE_URL}/tag/${encodeURIComponent(name.trim().replace(/\s+/g, "-"))}`,
+            url: `${SITE_URL}${tagPath(name)}`,
             name,
           })),
         }),
@@ -129,7 +129,7 @@ const PAGE_TITLE = "Browse All Blog Topics & Tags";
               const prev = idx > 0 ? visibleTags[idx - 1].name : undefined;
               const { IconComp, classes } = renderTagButton(name, prev as string | undefined);
               return (
-                <Link href={`/tag/${name}`} key={name}>
+                <Link href={tagPath(name)} key={name}>
                   <button
                     className={`inline-flex items-center ${classes} font-medium py-2 px-4 rounded transition-colors`}
                     aria-label={`Open tag ${name}`}
