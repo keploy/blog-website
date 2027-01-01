@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { Post } from "../types/post";
 import { getExcerpt } from "../utils/excerpt";
@@ -6,6 +6,12 @@ import PostCard from "./post-card";
 import PostGrid from "./post-grid";
 import { FaSearch } from 'react-icons/fa';
 import { fetchMorePosts, getAllPostsForSearch } from "../lib/api";
+import {
+  LOAD_MORE_BATCH_SIZE,
+  PREFETCH_ROOT_MARGIN,
+  getLoadMoreState,
+  mergeUniquePosts,
+} from "../lib/load-more";
 
 interface MoreStoriesProps {
   posts: { node: Post }[];
@@ -39,12 +45,23 @@ export default function MoreStories({
   const [allPosts, setAllPosts] = useState<{ node: Post }[]>([]);
   const [visibleCount, setVisibleCount] = useState(12);
   const [loading, setLoading] = useState(false);
-  const [hasMore, setHasMore] = useState(initialPageInfo?.hasNextPage ?? true);
-  const [error, setError] = useState(null);
-  const [endCursor, setEndCursor] = useState(initialPageInfo?.endCursor ?? null);
-  const [buffer, setBuffer] = useState<{ node: Post }[]>([]);
+  const [prefetching, setPrefetching] = useState(false);
+  // No pageInfo means the caller has no pagination context (e.g. the "More
+  // Stories" rail on a post page). Assuming a next page there made Load More
+  // re-fetch the first page and duplicate the rail.
+  const [hasMore, setHasMore] = useState(initialPageInfo?.hasNextPage ?? false);
+  const [error, setError] = useState<string | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [fullPostsCache, setFullPostsCache] = useState<{ node: Post }[]>([]);
+  // Callback ref, not useRef: the sentinel only mounts once posts exist, and the
+  // observer effect must re-run when it does.
+  const [loadMoreSentinel, setLoadMoreSentinel] = useState<HTMLDivElement | null>(null);
+
+  // Async handlers read the refs, not the render-time state they closed over.
+  const hasMoreRef = useRef(hasMore);
+  const endCursorRef = useRef(initialPageInfo?.endCursor ?? null);
+  // Shared by the click and the scroll prefetch so one page is fetched once.
+  const nextPageRequestRef = useRef<Promise<any> | null>(null);
 
   // Initialize posts based on page type
   useEffect(() => {
@@ -142,89 +159,89 @@ export default function MoreStories({
     setError(null);
   }, [searchTerm]);
 
-  // Buffer Logic (Mostly for infinite scroll on standard feed)
-  useEffect(() => {
-    if (!isSearchPage && initialPosts.length > 21) {
-      setBuffer(initialPosts.slice(21));
-    }
-    if (isIndex && initialPageInfo?.hasNextPage && (!buffer.length || buffer.length < 9)) {
-      loadMoreInBackground();
-    }
-  }, [initialPosts, isIndex, isSearchPage]);
+  // Fetch the next server page once and share the request between the scroll
+  // prefetch and the button, so the two can never append the same page twice.
+  const fetchNextPage = useCallback(async () => {
+    if (nextPageRequestRef.current) return nextPageRequestRef.current;
+    if (!hasMoreRef.current) return null;
 
-  const loadMoreInBackground = async () => {
+    const category = isCommunity ? 'community' : 'technology';
+    const request = fetchMorePosts(category, endCursorRef.current)
+      .then((result) => {
+        if (result.edges.length > 0) {
+          setAllPosts((current) => mergeUniquePosts(current, result.edges));
+          setHasMore(result.pageInfo.hasNextPage);
+          endCursorRef.current = result.pageInfo.endCursor;
+          hasMoreRef.current = result.pageInfo.hasNextPage;
+        } else {
+          setHasMore(false);
+          hasMoreRef.current = false;
+        }
+        return result;
+      })
+      .finally(() => {
+        if (nextPageRequestRef.current === request) {
+          nextPageRequestRef.current = null;
+        }
+      });
+
+    nextPageRequestRef.current = request;
+    return request;
+  }, [isCommunity]);
+
+  const prefetchNextPage = useCallback(async () => {
+    if (isSearchPage || searchTerm || !hasMoreRef.current) return;
+    if (nextPageRequestRef.current) return;
+
+    setPrefetching(true);
     try {
-      const category = isCommunity ? 'community' : 'technology';
-      const result = await fetchMorePosts(category, endCursor);
-      
-      if (result.edges.length) {
-        setBuffer(currentBuffer => [...currentBuffer, ...result.edges]);
-        setEndCursor(result.pageInfo.endCursor);
-        setHasMore(result.pageInfo.hasNextPage);
-      } else {
-        setHasMore(false);
-      }
-    } catch (error) {
-      console.error('Error fetching more posts:', error);
+      await fetchNextPage();
+    } catch (err) {
+      // Background failures stay quiet: the button remains, and clicking it
+      // retries and surfaces the error.
+      console.error('Error prefetching more posts:', err);
+    } finally {
+      setPrefetching(false);
     }
-  };
+  }, [fetchNextPage, isSearchPage, searchTerm]);
+
+  // Prefetch before the user reaches the bottom, so the next page is usually
+  // already local by the time they click.
+  useEffect(() => {
+    if (!loadMoreSentinel || isSearchPage || searchTerm || !hasMore) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void prefetchNextPage();
+        }
+      },
+      { rootMargin: PREFETCH_ROOT_MARGIN }
+    );
+
+    observer.observe(loadMoreSentinel);
+    return () => observer.disconnect();
+  }, [loadMoreSentinel, hasMore, isSearchPage, searchTerm, prefetchNextPage]);
 
   const loadMorePosts = async () => {
     if (loading) return;
-    
+
     // If we are searching, we just show more from the filtered list (pagination)
     if (searchTerm || isSearchPage) {
-      setVisibleCount(prev => prev + 9);
+      setVisibleCount(prev => prev + LOAD_MORE_BATCH_SIZE);
       return;
     }
 
     setLoading(true);
+    setError(null);
     try {
-      // Calculate how many more posts we need to show
-      const newVisibleCount = visibleCount + 9;
-      
-      // If we have enough in allPosts, just show more
-      if (newVisibleCount <= allPosts.length) {
-        setVisibleCount(newVisibleCount);
-      } 
-      // If we need posts from buffer
-      else if (buffer.length > 0) {
-        const postsNeeded = newVisibleCount - allPosts.length;
-        const postsToAdd = buffer.slice(0, Math.max(postsNeeded, 9));
-        setAllPosts(prev => [...prev, ...postsToAdd]);
-        setBuffer(prev => prev.slice(postsToAdd.length));
-        setVisibleCount(allPosts.length + postsToAdd.length);
+      // Nothing prefetched and nothing left on screen: wait for the shared
+      // request (which the prefetch may already have started).
+      if (visibleCount >= allPosts.length && hasMoreRef.current) {
+        await fetchNextPage();
       }
-      // If buffer is empty but we have more posts to fetch
-      else if (hasMore) {
-        const category = isCommunity ? 'community' : 'technology';
-        const result = await fetchMorePosts(category, endCursor);
-        
-        if (result.edges.length > 0) {
-          const postsToAdd = result.edges.slice(0, 9);
-          setAllPosts(prev => [...prev, ...postsToAdd]);
-          setBuffer(result.edges.slice(9));
-          setEndCursor(result.pageInfo.endCursor);
-          setHasMore(result.pageInfo.hasNextPage);
-          setVisibleCount(allPosts.length + postsToAdd.length);
-        } else {
-          setHasMore(false);
-        }
-      }
-
-      // Replenish buffer if running low (but not if we just fetched above)
-      if (buffer.length < 9 && buffer.length > 0 && hasMore) {
-        const category = isCommunity ? 'community' : 'technology';
-        const result = await fetchMorePosts(category, endCursor);
-        
-        if (result.edges.length > 0) {
-          setBuffer(prev => [...prev, ...result.edges]);
-          setEndCursor(result.pageInfo.endCursor);
-          setHasMore(result.pageInfo.hasNextPage);
-        } else {
-          setHasMore(false);
-        }
-      }
+      setVisibleCount(prev => prev + LOAD_MORE_BATCH_SIZE);
     } catch (error) {
       console.error('Error loading more posts:', error);
       setError('Failed to load more posts. Please try again later.');
@@ -233,9 +250,15 @@ export default function MoreStories({
     }
   };
 
-  const showLoadMore = isSearchPage || searchTerm
-    ? visibleCount < filteredPosts.length 
-    : (visibleCount < allPosts.length || buffer.length > 0 || hasMore) && !error;
+  const { show: showLoadMore, busy: loadMoreBusy } = getLoadMoreState({
+    isSearchMode: isSearchPage || Boolean(searchTerm),
+    visibleCount,
+    filteredCount: filteredPosts.length,
+    loadedCount: allPosts.length,
+    hasMore,
+    isLoading: loading,
+    isPrefetching: prefetching,
+  });
 
   return (
     <section>
@@ -290,7 +313,7 @@ export default function MoreStories({
             ))}
           </PostGrid>
 
-          <div className="flex flex-col items-center gap-4 mb-8">
+          <div ref={setLoadMoreSentinel} className="flex flex-col items-center gap-4 mb-8">
             {error && (
               <div className="text-red-500 text-center p-4 bg-red-50 rounded-lg w-full max-w-md">
                 {error}
@@ -299,12 +322,21 @@ export default function MoreStories({
 
             {showLoadMore && (
               <button
+                type="button"
                 onClick={loadMorePosts}
-                disabled={loading}
+                disabled={loadMoreBusy}
+                aria-busy={loadMoreBusy}
+                data-testid="load-more"
                 className="px-6 py-2 bg-orange-500 text-white rounded-full hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center min-w-[150px]"
               >
-                {loading ? (
-                  <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white" />
+                {loadMoreBusy ? (
+                  <>
+                    <span
+                      className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"
+                      aria-hidden="true"
+                    />
+                    <span>Loading…</span>
+                  </>
                 ) : (
                   'Load More Posts'
                 )}
