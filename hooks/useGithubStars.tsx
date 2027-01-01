@@ -16,7 +16,7 @@ function readCachedStars(): string | null {
   }
 }
 
-export function useGithubStars(initialStars = "10.2K") {
+export function useGithubStars(initialStars = "20.5K") {
   const [stars, setStars] = useState(initialStars);
 
   useEffect(() => {

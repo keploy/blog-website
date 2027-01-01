@@ -56,6 +56,9 @@ module.exports = {
   // --- ADD THIS BLOCK ---
   // This exposes the server-side variable to the browser
   env: {
+    // Footer copyright year. Set at build time, so it updates on each release
+    // and stays identical in the server HTML and the client bundle.
+    NEXT_PUBLIC_BUILD_YEAR: String(new Date().getFullYear()),
     NEXT_PUBLIC_WORDPRESS_API_URL: process.env.WORDPRESS_API_URL,
     // Lead capture (blog-mql): both values are public (the site key ships in
     // the JS bundle by design) and committed here as defaults so a clean

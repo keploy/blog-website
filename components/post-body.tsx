@@ -732,16 +732,16 @@ export default function PostBody({
           )}
         </div>
 
-        {/* Right — Sidebar (desktop ≥1280px). Stays sticky so Share and the ad
-            CTA stay pinned on tall screens, and bottom-anchors when taller than
-            the viewport so the newsletter form remains pinned and fully visible
-            on short laptop viewports. */}
+        {/* Right — Sidebar (desktop ≥1280px). Sticky. --pin is where it stops:
+            below the header when everything fits, otherwise higher, so Share
+            scrolls away and the banner and form stay in view. If even that is too
+            tall it bottom-anchors, so the form is always fully visible. */}
         <aside
           ref={desktopAsideRef}
           data-testid="desktop-sidebar-aside"
-          className="hidden xl:flex pl-6 sticky self-start justify-start"
+          className="hidden xl:flex pl-6 sticky self-start justify-start [--pin:6rem] [@media(max-height:975px)]:[--pin:-0.5rem]"
           style={{
-            top: "min(calc(var(--announcement-h, 0px) + 6rem), calc(100vh - var(--sidebar-h, 0px) - 1rem))",
+            top: "min(calc(var(--announcement-h, 0px) + var(--pin)), calc(100vh - var(--sidebar-h, 0px) - 1rem))",
           }}
         >
           <BlogSidebar placement="desktop" />

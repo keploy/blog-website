@@ -11,7 +11,7 @@ test.describe('Homepage - Component Availability', () => {
   });
 
   test('should display navigation with logo', async ({ page }) => {
-    const headerLogo = page.locator('header img[alt="Keploy Logo"]').first();
+    const headerLogo = page.locator('header a[aria-label="Keploy home"] svg').first();
     await expect(headerLogo).toBeVisible();
   });
 
@@ -43,16 +43,6 @@ test.describe('Homepage - Component Availability', () => {
     const socialLinks = footer.locator('a[href*="github.com"], a[href*="twitter.com"], a[href*="linkedin.com"], a[href*="slack.com"]');
     const count = await socialLinks.count();
     expect(count).toBeGreaterThan(0);
-  });
-
-  test('should have search functionality available', async ({ page }) => {
-    const viewportSize = page.viewportSize();
-    test.skip(viewportSize !== null && viewportSize.width < 768, 'Desktop only test');
-    const searchButton = page.locator('button').filter({
-      has: page.locator('svg.lucide-search')
-    }).or(page.locator('button').filter({ hasText: /search/i }));
-
-    await expect(searchButton.first()).toBeVisible();
   });
 
   test('should display content posts/stories section', async ({ page }) => {

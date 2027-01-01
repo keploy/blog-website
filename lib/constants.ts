@@ -27,3 +27,6 @@ export function resolveAuthorAvatar(url?: string | null): string {
   const u = (url ?? '').trim()
   return /^https?:\/\//i.test(u) || u.startsWith('/') ? u : AUTHOR_AVATAR_PLACEHOLDER
 }
+
+export const APP_SIGNIN_URL = 'https://app.keploy.io/signin'
+export const BOOKING_URL = 'https://calendar.app.google/cXVaj6hbMUjvmrnt9'

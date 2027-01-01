@@ -25,7 +25,7 @@ test.describe('Technology Post Page - Component Availability', () => {
   });
 
   test('should render the Keploy logo in Navigation', async ({ page }) => {
-    const headerLogo = page.locator('header img[alt="Keploy Logo"]').first();
+    const headerLogo = page.locator('header a[aria-label="Keploy home"] svg').first();
     await expect(headerLogo).toBeVisible();
   });
 

@@ -31,6 +31,9 @@ export default function Layout({
   const analyticsAllowed = useCategoryConsent("analytics");
   const marketingAllowed = useAdsAllowed();
   const functionalAllowed = useCategoryConsent("functional");
+  // Google rejects the Subscribe with Google script off keploy.io, and in `next dev`
+  // that CORS error opens the error overlay, so the dev server skips it.
+  const loadSwg = process.env.NODE_ENV !== "development";
 
   useEffect(() => {
     if (!analyticsAllowed || typeof window === "undefined") return;
@@ -135,8 +138,8 @@ export default function Layout({
         />
       )}
 
-      {/* Google News SWG (Subscribe with Google) — gated on functional consent. */}
-      {functionalAllowed && (
+      {/* Google News SWG (Subscribe with Google) — gated on functional consent; off in `next dev`. */}
+      {functionalAllowed && loadSwg && (
         <>
           <Script
             id="swg-basic"

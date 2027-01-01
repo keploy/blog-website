@@ -1,13 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 // Server-side handler for blog newsletter / lead submissions. It forwards each
-// lead to a Google Chat space via an incoming webhook (GOOGLE_CHAT_WEBHOOK_URL).
+// lead to a Google Chat space via an incoming webhook (GOOGLE_CHAT_BLOG_WEBHOOK_URL).
+// Every message says which form it came from, so the space can be shared. Set the
+// variable in the blog's own Vercel project, which is separate from landing's.
 // Nothing is persisted here — the newsletter subscription (api-server) and the
 // MQL lead (telemetry /blog-mql) are still handled by their own paths. This is
 // a notification-only side channel, mirroring the landing repo's trial form.
 //
 // Security model:
-//   • GOOGLE_CHAT_WEBHOOK_URL is a server-only secret (NOT NEXT_PUBLIC_*), so it
+//   • GOOGLE_CHAT_BLOG_WEBHOOK_URL is a server-only secret (NOT NEXT_PUBLIC_*), so it
 //     never reaches the browser bundle. This handler runs server-side only, so
 //     the webhook URL is never exposed to the client, git, or logs.
 //   • Create it in Google Chat: open the space → Apps & integrations → Webhooks
@@ -48,10 +50,11 @@ export const config = { maxDuration: 10 };
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-// `source` is pinned to a known set server-side — never echoed from the request
-// body — so a direct POST can't forge a trustworthy-looking `*Source:*` line.
-const ALLOWED_SOURCES = new Set(["blog-newsletter"]);
-const DEFAULT_SOURCE = "blog-newsletter";
+// Source key from the browser → label in Chat. The label comes from this map,
+// never the request body, so a direct POST can't forge a trustworthy-looking
+// `*Source:*` line. Anything unknown gets the default.
+const SOURCES = new Map([["blog-newsletter", "Blog: newsletter form"]]);
+const DEFAULT_SOURCE = "Blog: newsletter form";
 
 // Best-effort in-memory per-IP rate limit. On serverless this is per-instance,
 // not global, so it caps bursts against a hot instance rather than guaranteeing
@@ -184,19 +187,22 @@ export default async function handler(
     email,
     company: sanitize(String(data.companyName ?? ""), 160),
     page: sanitize(String(data.page ?? ""), 500),
-    source: ALLOWED_SOURCES.has(rawSource) ? rawSource : DEFAULT_SOURCE,
+    source: SOURCES.get(rawSource) ?? DEFAULT_SOURCE,
     submittedAt: new Date().toISOString(),
   };
 
-  const webhook = process.env.GOOGLE_CHAT_WEBHOOK_URL;
+  // GOOGLE_CHAT_WEBHOOK_URL is the old name, kept so alerts don't stop during the
+  // rename. Remove it once the new variable is set in the blog's Vercel project.
+  const webhook =
+    process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL || process.env.GOOGLE_CHAT_WEBHOOK_URL;
   if (!webhook) {
-    // No PII in logs. Set GOOGLE_CHAT_WEBHOOK_URL to deliver leads to the space.
-    // Expected steady state until the env is set, so warn once (and only off
-    // production, matching blog-mql.ts) rather than on every submit.
-    if (!warnedMissingWebhook && process.env.NODE_ENV !== "production") {
+    // No PII in logs. Set GOOGLE_CHAT_BLOG_WEBHOOK_URL to deliver leads to the space.
+    // Warn once per instance rather than on every submit, in production too:
+    // otherwise a missing variable drops every alert without a trace.
+    if (!warnedMissingWebhook) {
       warnedMissingWebhook = true;
       console.warn(
-        "[blog-lead] GOOGLE_CHAT_WEBHOOK_URL is not configured — leads accepted but NOT delivered. Set the env var to enable delivery.",
+        "[blog-lead] GOOGLE_CHAT_BLOG_WEBHOOK_URL is not configured — leads accepted but NOT delivered. Set the env var to enable delivery.",
       );
     }
     // Constant response — don't reveal to an unauthenticated caller whether the
@@ -236,7 +242,7 @@ export default async function handler(
     // carries no PII — just the HTTP status code.
     if (!chatRes.ok) {
       console.warn(
-        `[blog-lead] Google Chat rejected the message (HTTP ${chatRes.status}) — verify GOOGLE_CHAT_WEBHOOK_URL is a valid, active incoming-webhook URL. Lead was NOT delivered.`,
+        `[blog-lead] Google Chat rejected the message (HTTP ${chatRes.status}) — verify GOOGLE_CHAT_BLOG_WEBHOOK_URL is a valid, active incoming-webhook URL. Lead was NOT delivered.`,
       );
     }
     return res.status(200).json({ ok: true });
@@ -250,7 +256,7 @@ export default async function handler(
     const aborted = err instanceof Error && err.name === "AbortError";
     const msg =
       `[blog-lead] delivery to Google Chat failed (${aborted ? "timed out" : "network error"}) — ` +
-      "verify GOOGLE_CHAT_WEBHOOK_URL is a valid incoming-webhook URL. Lead was NOT delivered.";
+      "verify GOOGLE_CHAT_BLOG_WEBHOOK_URL is a valid incoming-webhook URL. Lead was NOT delivered.";
     if (process.env.NODE_ENV !== "production") {
       console.warn(msg, err);
     } else {

@@ -146,20 +146,22 @@ https://keploy.io/blog/
 | S.No | Route | Live URL | File Location | Description |
 |------|-------|----------|---------------|-------------|
 | 1 | `/api/search-all` | `keploy.io/blog/api/search-all` | `pages/api/search-all.ts` | Returns all community and technology posts as JSON for client-side filtering |
-| 2 | `/api/nav-latest` | `keploy.io/blog/api/nav-latest` | `pages/api/nav-latest.ts` | Returns the latest 4 posts each for the Technology and Community navbar dropdowns |
+| 2 | `/api/nav-latest` | `keploy.io/blog/api/nav-latest` | `pages/api/nav-latest.ts` | Returns the latest 4 posts each for Technology and Community (no longer used by the navbar) |
 | 3 | `/api/preview` | `keploy.io/blog/api/preview` | `pages/api/preview.ts` | Enters Next.js preview mode to render WordPress draft posts |
 | 4 | `/api/exit-preview` | `keploy.io/blog/api/exit-preview` | `pages/api/exit-preview.ts` | Exits preview mode and returns to static pages |
 | 5 | `/api/proxy-image` | `keploy.io/blog/api/proxy-image` | `pages/api/proxy-image.ts` | Proxies external images (WordPress, Gravatar, Twitter/X) through an allowlist to avoid CORS/CSP issues |
 
 ### Navbar Structure
 
-The floating navbar is a mega-menu with multi-column dropdowns. The Technology and Community dropdown cards are populated dynamically from the `/api/nav-latest` endpoint. The Resources dropdown links are hardcoded in `FloatingNavbarClient.tsx`.
+The navbar is a copy of the keploy.io landing navbar (Products, Solutions, Developers, Pricing, Resources), so readers see the same header on the blog and the main site. Its links and menu cards live in `config/nav.ts`, and every link is a full `https://keploy.io/...` URL because the blog is served under `/blog`.
 
 | Dropdown | Description | Key Links |
 |----------|-------------|-----------|
-| **Technology** | Latest technology blog posts, shown as cards in the dropdown | [keploy.io/blog/technology](https://keploy.io/blog/technology) |
-| **Community** | Latest community blog posts, shown as cards in the dropdown | [keploy.io/blog/community](https://keploy.io/blog/community) |
-| **Resources** | Links to the broader Keploy ecosystem (Products, Solutions, Developers, Docs) | [keploy.io/docs](https://keploy.io/docs), [github.com/keploy](https://github.com/keploy), [app.keploy.io](https://app.keploy.io) |
+| **Products** | Keploy products and key features, with screenshot cards | [keploy.io](https://keploy.io) |
+| **Solutions** | Testing types and methods | [keploy.io/test-case-generator](https://keploy.io/test-case-generator) |
+| **Developers** | Docs, open source and developer tools | [keploy.io/docs](https://keploy.io/docs) |
+| **Pricing** | Plain link | [keploy.io/pricing](https://keploy.io/pricing) |
+| **Resources** | Same as the landing site: docs, blog, community and company links | [keploy.io/docs](https://keploy.io/docs), [keploy.io/blog](https://keploy.io/blog), [keploy.io/about](https://keploy.io/about) |
 
 ---
 
@@ -176,8 +178,8 @@ The floating navbar is a mega-menu with multi-column dropdowns. The Technology a
 | **Code Editor** | CodeMirror + Dracula theme | `post-body.tsx` (syntax-highlighted code blocks), `json-diff-viewer.tsx` (interactive JSON comparison) |
 | **JSON Diffing** | json-diff-kit | `json-diff-viewer.tsx` |
 | **Lottie Animations** | @lottiefiles/react-lottie-player | `PageLoader.tsx` (loading animation) |
-| **UI Primitives** | Radix UI | `ui/sheet.tsx`, `ui/button.tsx` |
-| **Icons** | Lucide React | `FloatingNavbarClient.tsx`, `Announcements.tsx`, `ContentModalLayer.tsx`, `ui/sheet.tsx` |
+| **UI Primitives** | Radix UI | `ui/sheet.tsx`, `ui/button.tsx`, `ui/accordion.tsx`, `ui/navigation-menu.tsx` |
+| **Icons** | Lucide React | `navbar/`, `config/nav.ts`, `AskAIMenu.tsx`, `Announcements.tsx`, `ContentModalLayer.tsx`, `ui/sheet.tsx` |
 | **Icons** | React Icons | `post-body.tsx`, `more-stories.tsx`, `NotFoundPage.tsx`, `tagIcons.ts` |
 | **Date Formatting** | date-fns | `date.tsx` |
 | **SEO** | JSON-LD Structured Data | `lib/structured-data.ts` (Organization, WebSite, BlogPosting, TechArticle, BreadcrumbList schemas) |
@@ -195,14 +197,17 @@ blog-website/
 ├── pages/                  # Next.js page routes (see Site Map above)
 │   └── api/                # API routes
 ├── components/             # 59 React components
-│   ├── navbar/             # Floating navbar with mega-menu dropdowns
-│   │   ├── FloatingNavbar.tsx       # Navbar wrapper
-│   │   ├── FloatingNavbarClient.tsx # Client-side navbar logic
-│   │   ├── github-stars.tsx         # Live GitHub star counter
-│   │   └── vscode-number.tsx        # VS Code installs counter
+│   ├── navbar/             # Copy of the keploy.io landing navbar
+│   │   ├── Navbar.tsx          # Header shell: logo, menus, GitHub stars, CTAs
+│   │   ├── main-nav.tsx        # Desktop mega-menus
+│   │   ├── tablet-nav.tsx      # Compact menus for 768-1023px
+│   │   ├── mobile-nav.tsx      # Hamburger sheet
+│   │   ├── nav-card.tsx, icons.tsx, button.tsx, BookACallButton.tsx
+│   │   └── github-stars.tsx    # Live GitHub star counter
 │   ├── ui/                 # UI Components
+│   │   ├── accordion.tsx
 │   │   ├── button.tsx
-│   │   ├── collapsible.tsx
+│   │   ├── navigation-menu.tsx
 │   │   └── sheet.tsx
 │   ├── layout.tsx          # Root layout: meta, footer, analytics, scroll-to-top
 │   ├── post-body.tsx       # Blog post content renderer with code blocks
@@ -211,7 +216,7 @@ blog-website/
 │   ├── topBlogs.tsx        # Top blogs section (community + technology)
 │   ├── TableContents.tsx   # Sticky table of contents sidebar
 │   ├── subscribe-newsletter.tsx  # Newsletter subscription component (not currently wired into any page)
-│   ├── footer.tsx          # Global footer with site links and social icons
+│   ├── footer.tsx          # Global footer, same as the landing site (content in config/footer.ts)
 │   ├── json-diff-viewer.tsx # Interactive JSON diff comparison (CodeMirror)
 │   └── ...
 ├── lib/
@@ -226,11 +231,12 @@ blog-website/
 │   ├── gated-reports.ts    # Gated report placements inside posts
 │   ├── inline-promos.ts    # Inline promo card placements inside posts
 │   ├── keyword-tooltips.ts # Keyword tooltip content
+│   ├── nav.ts              # Navbar menu content
+│   ├── footer.ts           # Footer link columns
 │   └── redirect.ts         # URL redirect mappings
 ├── hooks/                  # Custom React hooks
 │   ├── useGithubStars.tsx  # Fetches live GitHub star count
-│   ├── useHeaderScroll.tsx # Returns true when page is scrolled past 40px — triggers navbar style changes
-│   └── useVSCodeInstalls.tsx  # Fetches VS Code extension install count
+│   └── useHeaderScroll.tsx # Returns true when page is scrolled past 40px — triggers navbar style changes
 ├── services/
 │   ├── Tweets.tsx          # Twitter/X testimonial data
 │   └── constants.ts        # Service-level constants
@@ -276,7 +282,7 @@ blog-website/
 - **Headless WordPress CMS** - Content managed in WordPress, fetched via GraphQL at build time
 - **ISR (Incremental Static Regeneration)** - Pages revalidate every 10–60 seconds depending on the route for fresh content without full rebuilds
 - **SEO-First** - JSON-LD structured data (Organization, WebSite, BlogPosting, TechArticle, BreadcrumbList), meta tags, Open Graph, sitemap, and robots.txt
-- **Mega-Menu Navbar** - Floating navbar with Technology, Community, and Resources dropdowns
+- **Mega-Menu Navbar** - The same navbar as keploy.io (Products, Solutions, Developers, Pricing, Resources)
 - **Search** - Client-side filtering over posts pre-fetched at build time via `getStaticProps`
 - **Pagination** - Posts load in batches of 9 via a Load More button; next batch is pre-fetched in the background to reduce wait time
 - **Interactive JSON Diffs** - CodeMirror with Dracula theme for side-by-side JSON comparison in posts

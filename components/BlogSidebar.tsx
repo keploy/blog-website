@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import SubscribeNewsletter from "./subscribe-newsletter";
+import AskAIMenu from "./AskAIMenu";
+import { APP_SIGNIN_URL } from "../lib/constants";
 import {
   AD_BANNERS,
   pickBannerForPage,
@@ -51,7 +53,7 @@ function SidebarShare() {
         Share
       </h3>
 
-      <div className="flex items-center gap-3">
+      <div className="relative flex items-center gap-3">
         <Link
           href={twitterShare}
           target="_blank"
@@ -98,8 +100,10 @@ function SidebarShare() {
           </svg>
         </button>
 
+        <AskAIMenu className={iconCls} />
+
         {copied && (
-          <span className="text-orange-500 text-xs font-medium whitespace-nowrap">
+          <span role="status" className="absolute left-36 top-full mt-0.5 text-orange-500 text-xs font-medium whitespace-nowrap">
             Copied!
           </span>
         )}
@@ -115,7 +119,7 @@ function SidebarShare() {
 // bottom band; the CTA is built in code and overlaid there (per-variant colors).
 // btnCenter = that band's vertical center (% from the top).
 
-const CTA_HREF = "https://app.keploy.io/signin";
+const CTA_HREF = APP_SIGNIN_URL;
 // Shared artwork shape (not a fixed size) — reserves space to avoid layout shift.
 const AD_ASPECT = "260 / 360";
 
@@ -292,7 +296,7 @@ function SidebarAdBanner() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={banner.src}
-            alt="Keploy — 300M+ mocks and 12.8M+ tests generated"
+            alt={banner.alt}
             onLoad={() => setLoaded(true)}
             onError={() => setErrored(true)}
             style={{
@@ -314,8 +318,7 @@ function SidebarAdBanner() {
             href={CTA_HREF}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Try for Free"
-            data-banner-id={banner.id}
+                        data-banner-id={banner.id}
             onClick={() => trackBannerClick(banner.id)}
             className="block text-center font-bold transition-all duration-300 hover:brightness-95 active:scale-[0.98]"
             style={{
@@ -338,7 +341,7 @@ function SidebarAdBanner() {
               transition: 'opacity 0.3s ease',
             }}
           >
-            Try for Free!
+            {banner.cta}
           </Link>
         </>
       )}
@@ -346,7 +349,10 @@ function SidebarAdBanner() {
   );
 }
 
-/* ── Composed Sidebar ── */
+/* ── Composed Sidebar ──
+   On desktop the sidebar is sticky. When the window is too short for all of it,
+   Share scrolls away first so the banner and the form stay in view (see --pin in
+   post-body.tsx). */
 export default function BlogSidebar({
   placement = "inline",
 }: {

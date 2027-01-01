@@ -65,6 +65,17 @@ test.describe('TableContents (TOC) Component - Desktop', () => {
         await expect(tocButtons.first()).toHaveClass(/(!text-orange-500|hover:text-orange-500)/);
     });
 
+    test('should show a CTA below the TOC', async ({ page }) => {
+        const cta = page.getByTestId('desktop-toc').getByTestId('toc-cta');
+        await expect(cta).toBeVisible();
+        await expect(cta).toHaveAttribute('href', 'https://app.keploy.io/signin');
+    });
+
+    test('share row should offer AI assistants for the post', async ({ page }) => {
+        await page.getByTestId('sidebar-share-desktop').getByRole('button', { name: 'Understand with AI' }).click();
+        await expect(page.getByTestId('ask-ai-menu').getByRole('link')).toHaveText(['ChatGPT', 'Google AI', 'Perplexity', 'Claude', 'Grok']);
+    });
+
     test('TOC should be sticky on desktop while scrolling', async ({ page }) => {
         // Select the parent container that has the 'sticky' class and contains our TOC
         const tocContainer = page.locator('div.sticky').filter({ has: page.getByTestId('toc-nav').filter({ visible: true }) }).first();

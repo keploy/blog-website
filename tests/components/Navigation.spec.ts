@@ -1,96 +1,63 @@
 import { test, expect } from '@playwright/test';
 
+// The blog's navbar is a copy of the landing site's (keploy.io), so its links
+// point at https://keploy.io rather than at blog pages.
 test.describe('Navigation Component', () => {
   test.beforeEach(async ({ page, baseURL }) => {
     await page.goto(baseURL!);
     await page.waitForLoadState('domcontentloaded');
   });
 
-  test('should display Keploy logo', async ({ page }) => {
-    const logo = page.locator('img[alt="Keploy Logo"]').first();
-    await expect(logo).toBeVisible();
-  });
-
-  test('should have clickable logo with a valid href', async ({ page }) => {
-    const logoLink = page.locator('a').filter({ has: page.locator('img[alt="Keploy Logo"]') }).first();
+  test('should display the Keploy logo linking to the landing site', async ({ page }) => {
+    const logoLink = page.getByTestId('navbar').getByRole('link', { name: 'Keploy home' });
     await expect(logoLink).toBeVisible();
-    const href = await logoLink.getAttribute('href');
-    expect(href).toBeTruthy();
+    await expect(logoLink).toHaveAttribute('href', 'https://keploy.io/');
   });
 
-  test('should display Technology navigation link', async ({ page }) => {
-    const techLink = page.locator('a[href*="technology"]').first();
-    await expect(techLink).toBeVisible({ timeout: 15000 });
+  test('should show the landing menus and CTAs on desktop', async ({ page }) => {
+    const navbar = page.getByTestId('navbar');
+    for (const name of ['Products', 'Solutions', 'Developers', 'Resources']) {
+      await expect(navbar.getByRole('button', { name })).toBeVisible();
+    }
+    await expect(navbar.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', 'https://keploy.io/pricing');
+    await expect(navbar.getByRole('link', { name: 'Book a call' })).toHaveAttribute('href', /calendar\.app\.google/);
+    await expect(navbar.getByRole('link', { name: 'Sign In' })).toHaveAttribute('href', 'https://app.keploy.io/');
   });
 
-  test('should display Community navigation link', async ({ page }) => {
-    const communityLink = page.locator('a[href*="community"]').first();
-    await expect(communityLink).toBeVisible();
+  test('should not show blog-only navigation', async ({ page }) => {
+    const navbar = page.getByTestId('navbar');
+    await expect(navbar.getByRole('link', { name: 'Technology', exact: true })).toHaveCount(0);
+    await expect(navbar.getByRole('link', { name: 'Community', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open search' })).toHaveCount(0);
   });
 
-  test('should display search button on desktop', async ({ page }) => {
-    const viewportSize = page.viewportSize();
-    test.skip(viewportSize !== null && viewportSize.width < 768, 'Desktop only test');
-    const searchButton = page.locator('button').filter({
-      has: page.locator('svg.lucide-search')
-    }).or(page.locator('button:has-text("Search")'));
-    await expect(searchButton.first()).toBeVisible();
+  test('should open the Products menu with links to keploy.io', async ({ page }) => {
+    const navbar = page.getByTestId('navbar');
+    await navbar.getByRole('button', { name: 'Products' }).hover();
+    const card = navbar.getByRole('link', { name: /Regression Testing/ });
+    await expect(card).toBeVisible();
+    await expect(card).toHaveAttribute('href', 'https://keploy.io/regression-testing');
   });
 
-  test('should navigate to Technology page when Technology link is clicked', async ({ page }) => {
-    const techLink = page.locator('a[href*="technology"]').first();
-    await expect(techLink).toBeVisible({ timeout: 15000 });
-    await expect(techLink).toBeEnabled();
-    await techLink.click();
-    await page.waitForURL('**/technology**', { timeout: 20000 });
-    expect(page.url()).toContain('/technology');
-  });
-
-  test('should navigate to Community page when Community link is clicked', async ({ page }) => {
-    const communityLink = page.locator('a[href*="community"]').first();
-    await expect(communityLink).toBeVisible({ timeout: 15000 });
-    await expect(communityLink).toBeEnabled();
-    await communityLink.click();
-    await page.waitForURL('**/community**', { timeout: 20000 });
-    expect(page.url()).toContain('/community');
-  });
-
-  test('should render nav element', async ({ page }) => {
-    const navbar = page.getByTestId('navbar').first();
-    await expect(navbar).toBeVisible({ timeout: 15000 });
-    // Verify it has some base classes related to layout
-    await expect(navbar).toHaveClass(/mx-auto|fixed/);
+  test('should never link menu items to blog-relative paths', async ({ page }) => {
+    const navbar = page.getByTestId('navbar');
+    for (const name of ['Products', 'Solutions', 'Developers', 'Resources']) {
+      await navbar.getByRole('button', { name }).hover();
+      await page.waitForTimeout(300);
+      const hrefs = await navbar.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+      expect(hrefs.filter((h) => h && h.startsWith('/blog')), `${name} menu`).toEqual([]);
+    }
   });
 
   test('should update navbar appearance on scroll', async ({ page }) => {
-    const navbar = page.getByTestId('navbar').first();
-    await expect(navbar).toBeVisible({ timeout: 15000 });
+    const header = page.locator('header').filter({ has: page.getByTestId('navbar') });
+    await expect(header).toHaveClass(/bg-transparent/);
     await page.evaluate(() => window.scrollBy(0, 200));
-    // When scrolled, width changes from max-w-6xl to max-w-5xl (or similar width classes)
-    await expect(navbar).toHaveClass(/w-\[82%\]|max-w-5xl/);
-  });
-
-  test('should navigate back to homepage when logo is clicked from another page', async ({ page }) => {
-    const techLink = page.locator('a[href*="technology"]').first();
-    await expect(techLink).toBeVisible({ timeout: 15000 });
-    await expect(techLink).toBeEnabled();
-    await techLink.click();
-    await page.waitForURL('**/technology**', { timeout: 20000 });
-
-    const logo = page.locator('img[alt="Keploy Logo"]').first();
-    const logoLink = page.locator('a').filter({ has: logo }).first();
-    const href = await logoLink.getAttribute('href');
-    expect(href).toBeTruthy();
-    await expect(logoLink).toBeVisible();
-    await expect(logoLink).toBeEnabled();
-    await logoLink.click();
-    await page.waitForURL((url) => !url.pathname.includes('/technology'), { timeout: 20000 });
-    expect(page.url()).not.toContain('/technology');
+    await expect(header).not.toHaveClass(/bg-transparent/);
   });
 
   test('should keep navigation visible at all scroll positions', async ({ page }) => {
     await page.evaluate(() => window.scrollTo(0, 500));
-    const navbar = page.getByTestId('navbar').first();
-    await expect(navbar).toBeVisible();
+    await expect(page.getByTestId('navbar').first()).toBeVisible();
   });
 });

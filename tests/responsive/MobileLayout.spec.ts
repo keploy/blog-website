@@ -80,7 +80,7 @@ test.describe('Mobile Layout — Homepage', () => {
     });
 
     test('Keploy logo should be visible on mobile', async ({ page }) => {
-        const logo = page.locator('img[alt="Keploy Logo"]');
+        const logo = page.locator('header a[aria-label="Keploy home"] svg');
         await expect(logo.first()).toBeVisible();
     });
 });
@@ -166,18 +166,17 @@ test.describe('Tablet Layout — Responsive (768px)', () => {
         await page.waitForLoadState('domcontentloaded');
     });
 
-    test('desktop nav links should be visible at tablet width', async ({ page }) => {
-
-        const desktopNav = page.locator('nav').first();
-        await expect(desktopNav).toBeVisible();
-
-        const techLink = page.locator('a span:has-text("Technology"), a:has-text("Technology")').first();
-        await expect(techLink).toBeVisible();
+    // Same as the landing navbar: a compact nav (Products, Developers, Pricing)
+    // at tablet width, with the hamburger kept for Solutions and Resources.
+    test('compact nav should be visible at tablet width', async ({ page }) => {
+        const navbar = page.getByTestId('navbar');
+        await expect(navbar.getByRole('button', { name: 'Products' })).toBeVisible();
+        await expect(navbar.getByRole('button', { name: 'Developers' })).toBeVisible();
+        await expect(navbar.getByRole('link', { name: 'Pricing' })).toBeVisible();
     });
 
-    test('hamburger menu should be hidden at tablet width', async ({ page }) => {
-        const menuButton = page.getByTestId('navbar-toggle');
-        await expect(menuButton.first()).not.toBeVisible();
+    test('hamburger menu should stay available at tablet width', async ({ page }) => {
+        await expect(page.locator('[data-mobile-nav-trigger="true"]')).toBeVisible();
     });
 
     test('post grid should display multiple columns at tablet width', async ({ page }) => {

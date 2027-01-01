@@ -35,6 +35,7 @@ beforeEach(() => {
 
 afterEach(() => {
   global.fetch = realFetch;
+  delete process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL;
   delete process.env.GOOGLE_CHAT_WEBHOOK_URL;
 });
 
@@ -72,7 +73,7 @@ test("rejects non-POST with 405", async () => {
 });
 
 test("honeypot: filled company_website is silently dropped, no webhook call, no leak", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   await handler(mockReq({ body: { fullName: "Bot", email: "b@b.com", company_website: "http://evil" } }), res);
   assert.equal(res.statusCode, 200);
@@ -91,16 +92,38 @@ test("rejects invalid email and missing name with 400", async () => {
   assert.equal(fetchCalls.length, 0);
 });
 
-test("no webhook configured: accepts but does not deliver, and does not leak that", async () => {
-  const res = mockRes();
-  await handler(mockReq(), res);
-  assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { ok: true });
-  assert.equal(fetchCalls.length, 0);
+test("no webhook configured: accepts, does not deliver or leak that, and warns once in production", async () => {
+  const realEnv = process.env.NODE_ENV;
+  const realWarn = console.warn;
+  const warnings: string[] = [];
+  console.warn = ((...args: any[]) => { warnings.push(args.join(" ")); }) as any;
+  try {
+    (process.env as any).NODE_ENV = "production";
+    for (let i = 0; i < 2; i++) {
+      const res = mockRes();
+      await handler(mockReq(), res);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.body, { ok: true });
+    }
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(warnings.filter((w) => /not configured/i.test(w)).length, 1);
+  } finally {
+    console.warn = realWarn;
+    (process.env as any).NODE_ENV = realEnv;
+  }
+});
+
+test("falls back to the old GOOGLE_CHAT_WEBHOOK_URL, and prefers the new name", async () => {
+  process.env.GOOGLE_CHAT_WEBHOOK_URL = `${WEBHOOK}&old=1`;
+  await handler(mockReq(), mockRes());
+  assert.equal(fetchCalls[0].url, `${WEBHOOK}&old=1`);
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
+  await handler(mockReq(), mockRes());
+  assert.equal(fetchCalls[1].url, WEBHOOK);
 });
 
 test("valid lead with webhook: posts a sanitized message to Chat", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   await handler(mockReq(), res);
   assert.equal(res.statusCode, 200);
@@ -112,7 +135,7 @@ test("valid lead with webhook: posts a sanitized message to Chat", async () => {
 });
 
 test("sanitizes Chat markup: no injected newlines, links, or bold/italic reach the message", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   await handler(mockReq({
     body: {
@@ -135,7 +158,7 @@ test("sanitizes Chat markup: no injected newlines, links, or bold/italic reach t
 });
 
 test("keeps underscores: email local part and UTM-tagged page survive intact", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   await handler(mockReq({
     body: {
@@ -153,7 +176,7 @@ test("keeps underscores: email local part and UTM-tagged page survive intact", a
 });
 
 test("surfaces a non-OK Chat status without failing the user", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const warnings: string[] = [];
   const realWarn = console.warn;
   console.warn = ((...args: any[]) => { warnings.push(args.join(" ")); }) as any;
@@ -176,7 +199,7 @@ test("surfaces a non-OK Chat status without failing the user", async () => {
 });
 
 test("rejects an email that only validates before sanitizing (a*b@x.com -> 400)", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   // `a*b@x.com` passes EMAIL_RE raw, but sanitize turns the `*` into a space, so
   // validating the sanitized value must 400 rather than deliver "a b@x.com".
@@ -187,15 +210,15 @@ test("rejects an email that only validates before sanitizing (a*b@x.com -> 400)"
 });
 
 test("pins source server-side: a forged source falls back to the default", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   await handler(mockReq({ body: { fullName: "Jane", email: "jane@keploy.io", source: "trusted-partner" } }), res);
-  assert.match(fetchCalls[0].body.text, /\*Source:\* blog-newsletter/);
+  assert.match(fetchCalls[0].body.text, /\*Source:\* Blog: newsletter form/);
   assert.ok(!fetchCalls[0].body.text.includes("trusted-partner"));
 });
 
 test("caps oversized fields so delivery stays under Chat's limit", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const res = mockRes();
   await handler(mockReq({ body: { fullName: "n".repeat(500), email: "jane@keploy.io", companyName: "c".repeat(500), page: "p".repeat(2000) } }), res);
   const text: string = fetchCalls[0].body.text;
@@ -203,7 +226,7 @@ test("caps oversized fields so delivery stays under Chat's limit", async () => {
 });
 
 test("per-IP rate limit: 6th request in the window is 429", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const ip = "203.0.113.9";
   const codes: number[] = [];
   for (let i = 0; i < 6; i++) {
@@ -216,7 +239,7 @@ test("per-IP rate limit: 6th request in the window is 429", async () => {
 });
 
 test("fail-open: a Chat webhook error still returns 200 (never blocks the user)", async () => {
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   global.fetch = (async () => { throw new Error("network down"); }) as any;
   const res = mockRes();
   await handler(mockReq(), res);
@@ -228,7 +251,7 @@ test("surfaces a network failure in production without leaking the webhook URL",
   // The !chatRes.ok branch already logs in production; a network-level failure
   // (DNS / refused connection / TLS / abort) is just as silent and permanent,
   // so it must be visible too — otherwise leads quietly stop arriving.
-  process.env.GOOGLE_CHAT_WEBHOOK_URL = WEBHOOK;
+  process.env.GOOGLE_CHAT_BLOG_WEBHOOK_URL = WEBHOOK;
   const realEnv = process.env.NODE_ENV;
   const warnings: string[] = [];
   const realWarn = console.warn;

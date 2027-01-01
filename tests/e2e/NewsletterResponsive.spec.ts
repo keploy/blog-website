@@ -215,6 +215,12 @@ test.describe('Newsletter form responsive visibility', () => {
       expect(m!.btnHit).toBe(true);
       expect(m!.consentRect!.bottom).toBeLessThanOrEqual(vp.height);
 
+      // With room for the banner and the form, only Share may scroll away.
+      if (vp.height >= 850) {
+        const banner = await page.getByTestId('sidebar-ad-desktop').boundingBox();
+        expect(banner!.y, 'banner top').toBeGreaterThanOrEqual(m!.headerBottom);
+      }
+
       if (vp.expectAdCta) {
         expect(m!.adCtaRect, 'Ad CTA stays visible on bottom-anchored sidebar').not.toBeNull();
         expect(m!.adCtaRect!.top).toBeGreaterThanOrEqual(m!.headerBottom);
