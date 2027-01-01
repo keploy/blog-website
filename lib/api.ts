@@ -200,6 +200,10 @@ export async function getAllPosts() {
               }
             }
           }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
         }
       }
     `,
@@ -208,10 +212,11 @@ export async function getAllPosts() {
       }
     );
 
-    const edges = data?.posts?.edges;
+    const edges = data?.posts?.edges || [];
     allEdges = [...allEdges, ...edges];
-    hasNextPage = data?.posts?.pageInfo?.hasNextPage;
-    endCursor = data?.posts?.pageInfo?.endCursor;
+    const pageInfo = data?.posts?.pageInfo;
+    hasNextPage = Boolean(pageInfo?.hasNextPage && pageInfo?.endCursor);
+    endCursor = pageInfo?.endCursor;
   }
 
   return { edges: allEdges };
