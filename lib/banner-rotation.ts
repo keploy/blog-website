@@ -12,6 +12,7 @@
 // both instances agree on ONE banner and fire exactly ONE impression per page.
 
 export type Banner = {
+  /** Sent to GA as banner_id and to Clarity: name it after the headline, and never reuse or rename a live one. */
   id: string;
   src: string;
   btnBg: string;
@@ -30,11 +31,11 @@ export type Banner = {
 // A/B conclusion about users.
 export const AD_BANNERS: Banner[] = [
   // Sales banners (Dec 2026); they replaced the four S3 stats banners. Served from public/images/banners; plain <img> skips basePath, so "/blog" is spelled out.
-  { id: "banner_6", src: "/blog/images/banners/banner6.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Automate my tests →", alt: "Your competitors stopped writing tests by hand. Have you?" },
-  { id: "banner_9", src: "/blog/images/banners/banner9.webp", btnBg: "#ffffff", btnText: "#ED5D0F", btnCenter: "88.5%", cta: "Start free →", alt: "Ship on Friday. Sleep on Friday. Tests from real traffic, zero code." },
-  { id: "banner_11", src: "/blog/images/banners/banner11.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch my bugs →", alt: "Bugs hate this bunny. Catch them before your users do." },
-  { id: "banner_12", src: "/blog/images/banners/banner12.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch up →", alt: "Everyone's shipping faster. Except you?" },
-  { id: "banner_27", src: "/blog/images/banners/banner27.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Start recording free →", alt: "Stop writing tests by hand. Record them. Real traffic in, tests and mocks out. 300M+ mocks generated. Free." },
+  { id: "blog_sidebar_competitors_stopped_writing_tests", src: "/blog/images/banners/banner6.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Automate my tests →", alt: "Your competitors stopped writing tests by hand. Have you?" },
+  { id: "blog_sidebar_ship_friday_sleep_friday", src: "/blog/images/banners/banner9.webp", btnBg: "#ffffff", btnText: "#ED5D0F", btnCenter: "88.5%", cta: "Start free →", alt: "Ship on Friday. Sleep on Friday. Tests from real traffic, zero code." },
+  { id: "blog_sidebar_bugs_hate_this_bunny", src: "/blog/images/banners/banner11.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch my bugs →", alt: "Bugs hate this bunny. Catch them before your users do." },
+  { id: "blog_sidebar_everyone_shipping_faster", src: "/blog/images/banners/banner12.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Catch up →", alt: "Everyone's shipping faster. Except you?" },
+  { id: "blog_sidebar_stop_writing_tests_record_them", src: "/blog/images/banners/banner27.webp", btnBg: "#ED5D0F", btnText: "#ffffff", btnCenter: "88.5%", cta: "Start recording free →", alt: "Stop writing tests by hand. Record them. Real traffic in, tests and mocks out. 300M+ mocks generated. Free." },
 ];
 
 // Module-scoped mutable state. Safe ONLY because the sidebar is imported with
