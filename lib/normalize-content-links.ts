@@ -147,7 +147,9 @@ export function normalizeKeployHref(href: string): string {
     return hadEncodedAmp ? upgraded.replace(/&/g, "&amp;") : upgraded;
   }
 
-  const oldHostPrefix = OLD_HOST_PREFIX[url.hostname];
+  const oldHostPrefix = Object.hasOwn(OLD_HOST_PREFIX, url.hostname)
+    ? OLD_HOST_PREFIX[url.hostname]
+    : undefined;
   if (oldHostPrefix !== undefined) {
     if (/^\/blog(\/|$)/.test(url.pathname)) {
       // Already a full blog path.
@@ -179,7 +181,7 @@ export function normalizeKeployHref(href: string): string {
   if (path === BLOG_PREFIX || path.startsWith(`${BLOG_PREFIX}/`)) {
     const cleaned = path
       .replace(/\/{2,}/g, "/")
-      .replace(/(?:&quot;|%22|[/:*)\]])+$/, "");
+      .replace(/(?:&quot;|%22|%29|%5D|[/:;*)\]])+$/i, "");
     url.pathname = resolveRenamedPath(cleaned || BLOG_PREFIX);
   }
 

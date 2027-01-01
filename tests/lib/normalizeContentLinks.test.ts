@@ -81,12 +81,23 @@ test("leaves clean, non-blog and non-keploy links untouched", () => {
     "https://keploy.io/",
     "https://app.keploy.io/",
     "https://example.com/blog/foo/",
+    "http://constructor/x",
     "/blog/community/foo",
     "#section",
     "mailto:hello@keploy.io",
     "",
   ]) {
     assert.equal(normalizeKeployHref(href), href, href);
+  }
+});
+
+test("strips encoded brackets and semicolons from the end of a blog link", () => {
+  for (const junk of [";", "%29", "%5D", "%5d", ")%29;"]) {
+    assert.equal(
+      normalizeKeployHref(`${B}/community/what-is-a-flaky-test${junk}`),
+      `${B}/community/what-is-a-flaky-test`,
+      junk,
+    );
   }
 });
 
