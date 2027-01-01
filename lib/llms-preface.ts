@@ -1,3 +1,9 @@
+// The hand-written top of https://keploy.io/blog/llms.txt. Everything below
+// it (the article lists) is built from WordPress on request by
+// pages/api/llms-txt.ts, so only this text is edited by hand.
+//
+// Keep it free of backticks and "${": it is a template literal.
+export const LLMS_PREFACE = String.raw`
 # Keploy Blog — llms.txt
 # https://keploy.io/blog
 
@@ -57,8 +63,7 @@ contributors, and guest writers.
 
 1. **Integration Testing (OSS)** — Record-replay engine using eBPF to capture
    API calls and generate test suites with deterministic replay.
-2. **Test Agent** — AI-powered unit test generation from PR diffs.
-3. **API Test Generation** — Generate tests from OpenAPI specs, Postman
+2. **API Test Generation** — Generate tests from OpenAPI specs, Postman
    collections, or cURL commands.
 
 ## Author Pages
@@ -78,3 +83,4 @@ Author profiles are available at: https://keploy.io/blog/authors/{slug}/
 - LinkedIn: https://www.linkedin.com/company/keploy/
 - YouTube: https://www.youtube.com/@keploy
 - Discord: https://discord.gg/keploy
+`;
