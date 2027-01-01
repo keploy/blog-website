@@ -3,12 +3,12 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://keploy.io/blog</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://keploy.io/blog/community</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.80</priority>
   </url>
   <url>
@@ -404,7 +404,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-functional-testing</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/A-Complete-Guide-to-API-Functional-Testing.webp</image:loc>
@@ -447,6 +447,15 @@
     </image:image>
   </url>
   <url>
+    <loc>https://keploy.io/blog/community/api-security-checklist</loc>
+    <lastmod>2026-12-24</lastmod>
+    <priority>0.70</priority>
+    <image:image>
+      <image:loc>https://wp.keploy.io/wp-content/uploads/2026/12/api-security-checklist-cover.webp</image:loc>
+      <image:title>API security checklist with five checks to complete before a release</image:title>
+    </image:image>
+  </url>
+  <url>
     <loc>https://keploy.io/blog/community/api-security-testing-101</loc>
     <lastmod>2026-12-23</lastmod>
     <priority>0.70</priority>
@@ -475,7 +484,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/api-testing-tools</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/06/api_testing_tools_featured_image_v2-scaled.webp</image:loc>
@@ -511,7 +520,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/automated-functional-testing</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/10/a1-cover.webp</image:loc>
@@ -1203,7 +1212,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/deployment-strategies</loc>
-    <lastmod>2026-12-22</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/deployment-strategies-feature.webp</image:loc>
@@ -1425,7 +1434,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/functional-testing-an-in-depth-overview</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2024/11/ChatGPT-Image-Jun-30-2026-05_08_45-PM.webp</image:loc>
@@ -1933,7 +1942,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/integration-testing-a-comprehensive-guide</loc>
-    <lastmod>2026-12-03</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/11/featured-integration-testing.webp</image:loc>
@@ -2137,7 +2146,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/levels-of-software-testing</loc>
-    <lastmod>2026-12-01</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/07/levels-of-software-testing-feature.png</image:loc>
@@ -3663,7 +3672,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/top-integration-testing-tools</loc>
-    <lastmod>2026-11-23</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/02/Top-10-Tools-for-Integration-Testing-in-2026.webp</image:loc>
@@ -3717,7 +3726,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/types-of-api-testing</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2026/04/api_testing_feature_image-e1776413750405.webp</image:loc>
@@ -4256,7 +4265,7 @@
   </url>
   <url>
     <loc>https://keploy.io/blog/community/what-is-api-testing</loc>
-    <lastmod>2026-12-23</lastmod>
+    <lastmod>2027-01-01</lastmod>
     <priority>0.70</priority>
     <image:image>
       <image:loc>https://wp.keploy.io/wp-content/uploads/2025/08/What-Is-API-Testing.webp</image:loc>
