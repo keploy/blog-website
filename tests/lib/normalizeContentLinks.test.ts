@@ -77,7 +77,7 @@ test("maps renamed slugs to their final target, following chains", () => {
 test("leaves clean, non-blog and non-keploy links untouched", () => {
   for (const href of [
     `${B}/community/what-is-unit-testing`,
-    "https://keploy.io/docs/server/installation/",
+    "https://keploy.io/docs/server/install/",
     "https://keploy.io/",
     "https://app.keploy.io/",
     "https://example.com/blog/foo/",
@@ -134,7 +134,11 @@ test("docs links skip the docs.keploy.io hop and the missing-slash 302", () => {
   assert.equal(normalizeKeployHref("https://docs.keploy.io"), "https://keploy.io/docs/");
   assert.equal(
     normalizeKeployHref("https://docs.keploy.io/docs/server/installation"),
-    "https://keploy.io/docs/server/installation/",
+    "https://keploy.io/docs/server/install/",
+  );
+  assert.equal(
+    normalizeKeployHref("https://keploy.io/docs/running-keploy/utg-vscode-extension/"),
+    "https://keploy.io/docs/universal-mocker/vscode/",
   );
   assert.equal(
     normalizeKeployHref("https://keploy.io/docs/ci-cd/github#steps"),

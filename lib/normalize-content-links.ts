@@ -32,6 +32,13 @@ const LANDING_TO_BLOG: Record<string, string> = {
   "/what-is-integration-testing": `${BLOG_PREFIX}/community/integration-testing-a-comprehensive-guide`,
 };
 
+// Docs pages that moved and only forward to the new one (docs src/redirects.js).
+const MOVED_DOCS: Record<string, string> = {
+  "/docs/running-keploy/mock-quickstart/": "/docs/universal-mocker/mock-quickstart/",
+  "/docs/running-keploy/utg-vscode-extension/": "/docs/universal-mocker/vscode/",
+  "/docs/server/installation/": "/docs/server/install/",
+};
+
 // Exact-path redirects keyed by full /blog path. First writer wins, matching
 // the order they apply in production: vercel.json, next.config, then the
 // per-slug redirects resolved inside getStaticProps.
@@ -165,6 +172,7 @@ export function normalizeKeployHref(href: string): string {
   if (url.pathname === "/docs" || url.pathname.startsWith("/docs/")) {
     const last = url.pathname.split("/").pop() ?? "";
     if (!url.pathname.endsWith("/") && !last.includes(".")) url.pathname += "/";
+    url.pathname = MOVED_DOCS[url.pathname] ?? url.pathname;
   }
 
   const path = url.pathname;
