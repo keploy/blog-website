@@ -156,6 +156,10 @@ test("dropPastedFaqSchema takes only the FAQPage out of a mixed block", () => {
   );
   assert.equal(dropPastedFaqSchema(faqBody + ld([video, { "@type": ["FAQPage"] }])), faqBody + ld([video]));
   assert.equal(dropPastedFaqSchema(faqBody + graph([{ "@type": "FAQPage" }])), faqBody);
+  assert.equal(
+    dropPastedFaqSchema(faqBody + ld({ ...video, "@graph": [{ "@type": "FAQPage" }] })),
+    faqBody + ld(video),
+  );
 });
 
 test("dropPastedFaqSchema stays fast on unclosed script tags", () => {

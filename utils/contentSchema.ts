@@ -193,7 +193,9 @@ function withoutFaqPage(doc: any): any {
   if ([].concat(doc?.["@type"]).includes("FAQPage")) return null;
   if (!Array.isArray(doc?.["@graph"])) return doc;
   const graph = withoutFaqPage(doc["@graph"]);
-  return graph && { ...doc, "@graph": graph };
+  if (graph) return { ...doc, "@graph": graph };
+  const { "@graph": _dropped, ...own } = doc;
+  return own["@type"] ? own : null;
 }
 
 /**
