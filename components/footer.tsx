@@ -50,7 +50,7 @@ export default function Footer() {
         { text: "Github", url: "https://github.com/keploy/" },
         {
           text: "Getting Started",
-          url: "https://keploy.io/docs/server/installation/",
+          url: "https://keploy.io/docs/server/install/",
         },
       ],
     },
