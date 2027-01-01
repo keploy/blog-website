@@ -202,6 +202,11 @@ const blogRedirects = [
     destination: '/community/functional-testing-an-in-depth-overview',
     permanent: true,
   },
+  {
+    source: '/community/developers-guide-to-smoke-testing-ensuring-basic-functionality',
+    destination: '/community/smoke-testing',
+    permanent: true,
+  },
 
   // ──────────────────────────────────────────────────────────
   // Dead slugs linked from post content (no post at that URL)
