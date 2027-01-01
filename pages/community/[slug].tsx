@@ -327,7 +327,7 @@ export default function Post({ post, posts, reviewAuthorDetails, preview, conten
         <Container>
           <article>
             <footer>
-              {/* {post?.tags?.edges?.length > 0 && <Tag tags={post?.tags} />} */}
+            {post?.tags?.edges?.length > 0 && <Tag tags={post?.tags} />}
             </footer>
             <SectionSeparator />
             {morePosts?.length > 0 && (
