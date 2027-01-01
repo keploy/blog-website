@@ -205,6 +205,21 @@ const reviewAuthorResponse = {
     }
 };
 
+// Published by an account that is not in the byline, co-written, and only on
+// the second page of PostAuthors, for tests/pages/AuthorDetailPage.spec.ts.
+const coWrittenPost = {
+    node: {
+        ...technologyPosts.data.posts.edges[0].node,
+        title: 'Co-written Post From a Shared Account',
+        slug: 'co-written-post-from-a-shared-account',
+        date: '2024-06-20T10:00:00',
+        postId: 2099,
+        author: { node: { name: 'Shared Account' } },
+        ppmaAuthorName: 'Guest Writer, Tech Author Two'
+    }
+};
+const bylinePosts = [...technologyPosts.data.posts.edges, ...communityPosts.data.posts.edges];
+
 function handleGraphQL(body) {
     const query = body.query || '';
     const variables = body.variables || {};
@@ -246,6 +261,19 @@ function handleGraphQL(body) {
 
     if (query.includes('PostsByAuthorName')) {
         return authorPostsResponse;
+    }
+
+    if (query.includes('query PostAuthors')) {
+        const edges = variables.after ? [coWrittenPost] : bylinePosts;
+        return { data: { posts: {
+            pageInfo: { hasNextPage: !variables.after, endCursor: variables.after ? null : 'post-authors-page-2' },
+            edges: edges.map(({ node }) => ({ node: { slug: node.slug, ppmaAuthorName: node.ppmaAuthorName } })),
+        } } };
+    }
+
+    if (query.includes('query PostsBySlugs')) {
+        const edges = [...bylinePosts, coWrittenPost].filter(({ node }) => variables.slugs.includes(node.slug));
+        return { data: { posts: { edges } } };
     }
 
     if (query.includes('getContent') || query.includes('postBy')) {
